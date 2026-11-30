@@ -16,7 +16,7 @@ import type { TimeEntry } from "../api/types";
 import { useNow } from "../hooks/useNow";
 import { useAddTime, useTimer, formatTime, formatMinutes } from "../hooks/useTimer";
 import { useApp, useApi } from "../store/context";
-import { isEntryLocked } from "../utils/entry-lock";
+import { isEntryLocked, isEntryLockedInList } from "../utils/entry-lock";
 import { Collapsible } from "./Collapsible";
 import { isLocalOnlyEntry } from "./entry-edit";
 import { Modal } from "./Modal";
@@ -261,7 +261,8 @@ export function ClickUpCard({
 
   const project = state.projects.find((p) => p.id === entry.projectId);
   const taskName = entry.taskId ? state.taskNamesById[entry.taskId] : undefined;
-  const isSubmitted = isEntryLocked(entry, state.displayPrefs.autoSubmit);
+  const now = useNow();
+  const isSubmitted = isEntryLockedInList(entry, state.displayPrefs.autoSubmit, now);
   const isEditable = !isSubmitted && entry.syncStatus !== "pending";
   const isThisRunning =
     isRunning &&

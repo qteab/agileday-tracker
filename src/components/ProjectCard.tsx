@@ -7,7 +7,7 @@ import { useTimer, formatTime, formatMinutes } from "../hooks/useTimer";
 import { posthogClient } from "../posthog";
 import { useApp, useApi } from "../store/context";
 import { splitDescriptions, joinDescriptions } from "../utils/descriptions";
-import { isEntryLocked } from "../utils/entry-lock";
+import { isEntryLockedInList } from "../utils/entry-lock";
 import { Collapsible } from "./Collapsible";
 import {
   parseDurationInput,
@@ -152,7 +152,8 @@ export function ProjectCard({
 
   const project = state.projects.find((p) => p.id === entry.projectId);
   const taskName = entry.taskId ? state.taskNamesById[entry.taskId] : undefined;
-  const isSubmitted = isEntryLocked(entry, state.displayPrefs.autoSubmit);
+  const now = useNow();
+  const isSubmitted = isEntryLockedInList(entry, state.displayPrefs.autoSubmit, now);
   const isEditable = !isSubmitted && entry.syncStatus !== "pending";
 
   const isThisRunning =
@@ -594,7 +595,6 @@ export function ProjectCard({
 
   // Quick-open: from a past-day card, start a new entry today with the same
   // project + task. Blocked if that project+task is already tracked today.
-  const now = useNow();
   const todayStr = (() => {
     const n = now;
     return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`;
