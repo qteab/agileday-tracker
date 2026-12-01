@@ -127,13 +127,11 @@ export function createAutoSubmitBracket(
   timecards: TimecardApi,
   isEnabled: () => boolean
 ): AutoSubmitBracket {
-  return async function withAutoSubmit<T>(
-    employeeId: string | null,
+  async function bracketed<T>(
+    employeeId: string,
     dates: Array<string | undefined>,
     write: () => Promise<T>
   ): Promise<T> {
-    if (!isEnabled() || !employeeId) return write();
-
     const weeks = distinctWeeks(dates);
     if (weeks.length === 0) return write();
 
@@ -161,5 +159,15 @@ export function createAutoSubmitBracket(
       // week sitting unsubmitted with nothing to tell the user.
       await moveAll("SUBMITTED");
     }
+  }
+
+  // One bracket at a time: an overlapping write would otherwise land just after
+  // the first one resubmitted the week, on entries that are locked again.
+  let tail: Promise<unknown> = Promise.resolve();
+  return function withAutoSubmit(employeeId, dates, write) {
+    if (!isEnabled() || !employeeId) return write();
+    const run = tail.then(() => bracketed(employeeId, dates, write));
+    tail = run.catch(() => {});
+    return run;
   };
 }

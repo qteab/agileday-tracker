@@ -85,6 +85,27 @@ describe("createAutoSubmitBracket", () => {
     expect(order).toEqual(["SAVED", "write", "SUBMITTED"]);
   });
 
+  it("runs overlapping writes one bracket at a time", async () => {
+    const { api, setTimesheetStatus } = fakeTimecards();
+    const order: string[] = [];
+    setTimesheetStatus.mockImplementation((_employee, _week, _month, status) => {
+      order.push(status);
+      return Promise.resolve();
+    });
+    const bracket = createAutoSubmitBracket(api, () => true);
+    const write = () => {
+      order.push("write");
+      return Promise.resolve();
+    };
+
+    await Promise.all([
+      bracket("emp-1", ["2026-11-23"], write),
+      bracket("emp-1", ["2026-11-24"], write),
+    ]);
+
+    expect(order).toEqual(["SAVED", "write", "SUBMITTED", "SAVED", "write", "SUBMITTED"]);
+  });
+
   it("resubmits even when the write throws", async () => {
     const { api, setTimesheetStatus } = fakeTimecards();
     const bracket = createAutoSubmitBracket(api, () => true);
