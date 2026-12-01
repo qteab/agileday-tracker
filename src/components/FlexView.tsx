@@ -1,20 +1,34 @@
+import { useState } from "react";
+
 import { useLiveFlex } from "../hooks/useLiveFlex";
 import { useVacation } from "../hooks/useVacation";
 import { useApp } from "../store/context";
 import {
   formatFlexMinutes,
+  formatHM,
   RESET_CAP_MINUTES,
   type FlexWeek,
   type MonthSummary,
 } from "../utils/flex";
-import { formatVacationDays, type VacationResult } from "../utils/vacation";
+import { formatVacationDays, groupVacationPeriods, type VacationResult } from "../utils/vacation";
 import { MonthProgressCard } from "./MonthProgressCard";
 import type { SettingsPage } from "./SettingsView";
 
-function formatHM(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h}:${String(m).padStart(2, "0")}`;
+/** Weekly rows shown before "show all" */
+const RECENT_WEEKS = 5;
+
+const CARD_TITLE = "text-sm font-medium text-text";
+
+/** Per-period delta: neutral colour, fixed width so the totals beside it line up. */
+const DELTA_COLUMN = "w-[4.5rem] text-right text-sm font-semibold text-text tabular-nums";
+
+/** Colour is kept for balances; a negative one is flagged. */
+function deltaColor(minutes: number): string {
+  return minutes < 0 ? "text-danger" : "text-text";
+}
+
+function dayCount(days: number): string {
+  return `${formatVacationDays(days)} ${days === 1 ? "day" : "days"}`;
 }
 
 /** First counted day (day after the stored start date), e.g. "Sep 1" */
@@ -22,6 +36,13 @@ function flexStartLabel(startDate: string): string {
   const d = new Date(startDate + "T12:00:00");
   d.setDate(d.getDate() + 1);
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function shortDate(date: string): string {
+  return new Date(date + "T12:00:00").toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
 }
 
 interface FlexViewProps {
@@ -35,6 +56,7 @@ export function FlexView({ onBack, onOpenSettings }: FlexViewProps) {
   const { flexConfig, vacationConfig } = state;
   const { flex, month, lastMonth, now } = useLiveFlex();
   const vacation = useVacation();
+  const [showAllWeeks, setShowAllWeeks] = useState(false);
 
   // In a reset month, flex above the cap is paid out at month end
   const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -68,7 +90,7 @@ export function FlexView({ onBack, onOpenSettings }: FlexViewProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {/* Header with back button and settings link */}
+      {/* Header with back button */}
       <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
         <button
           onClick={onBack}
@@ -85,14 +107,6 @@ export function FlexView({ onBack, onOpenSettings }: FlexViewProps) {
           </svg>
         </button>
         <span className="flex-1 text-sm font-semibold text-text">Flex</span>
-        <button
-          onClick={() => {
-            onOpenSettings("flex");
-          }}
-          className="rounded-lg border border-border px-2.5 py-1 text-xs font-medium text-text-muted transition-colors hover:bg-bg hover:text-text"
-        >
-          Configure flex settings
-        </button>
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
@@ -119,7 +133,15 @@ export function FlexView({ onBack, onOpenSettings }: FlexViewProps) {
               <div className="rounded-xl border border-border bg-bg-card p-4">
                 <div className="flex items-center gap-4">
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs text-text-muted">Flex balance</div>
+                    <div className="flex items-center gap-2">
+                      <span className={CARD_TITLE}>Flex balance</span>
+                      <ConfigureButton
+                        label="Flex settings"
+                        onClick={() => {
+                          onOpenSettings("flex");
+                        }}
+                      />
+                    </div>
                     <div
                       className={`mt-1 text-3xl font-bold tabular-nums ${
                         flex.totalMinutes >= 0 ? "text-emerald-600" : "text-danger"
@@ -127,6 +149,9 @@ export function FlexView({ onBack, onOpenSettings }: FlexViewProps) {
                     >
                       {formatFlexMinutes(flex.totalMinutes)}
                     </div>
+                    {flex.countsToday && flex.todayWorkedMinutes < flex.todayExpectedMinutes && (
+                      <div className="mt-1 text-[10px] text-text-muted">through yesterday</div>
+                    )}
                   </div>
                   <div className="flex-1 space-y-1 border-l border-border pl-4 text-sm">
                     {flex.countsToday ? (
@@ -145,11 +170,7 @@ export function FlexView({ onBack, onOpenSettings }: FlexViewProps) {
                         </div>
                         <div className="flex items-center justify-between">
                           <span className="text-text-muted">If you stop now</span>
-                          <span
-                            className={`tabular-nums ${
-                              flex.endOfDayMinutes >= 0 ? "text-emerald-600" : "text-danger"
-                            }`}
-                          >
+                          <span className={`tabular-nums ${deltaColor(flex.endOfDayMinutes)}`}>
                             {formatFlexMinutes(flex.endOfDayMinutes)}
                           </span>
                         </div>
@@ -174,21 +195,47 @@ export function FlexView({ onBack, onOpenSettings }: FlexViewProps) {
             {/* Last month: closed summary */}
             {lastMonth && <LastMonthCard summary={lastMonth} />}
 
-            {/* Weekly breakdown */}
+            {/* Weekly breakdown, newest first */}
             {flex && flex.weeks.length > 0 && (
               <div className="space-y-2">
                 <h3 className="text-xs font-semibold tracking-wide text-text-muted uppercase">
                   Weekly breakdown
                 </h3>
-                {[...flex.weeks].reverse().map((week) => (
-                  <WeekRow key={week.startDate} week={week} />
-                ))}
+                {[...flex.weeks]
+                  .reverse()
+                  .slice(0, showAllWeeks ? undefined : RECENT_WEEKS)
+                  .map((week) => (
+                    <WeekRow key={week.startDate} week={week} />
+                  ))}
+                {flex.weeks.length > RECENT_WEEKS && (
+                  <button
+                    onClick={() => {
+                      setShowAllWeeks((all) => !all);
+                    }}
+                    className="w-full rounded-lg py-1.5 text-xs text-text-muted transition-colors hover:bg-bg-card hover:text-text"
+                  >
+                    {showAllWeeks ? "Show recent weeks" : `Show all ${flex.weeks.length} weeks`}
+                  </button>
+                )}
               </div>
             )}
           </>
         )}
       </div>
     </div>
+  );
+}
+
+/** Text button next to a card title — the one way into that card's settings. */
+function ConfigureButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      title={label}
+      className="rounded-md border border-border px-1.5 py-0.5 text-[10px] font-medium text-text-muted transition-colors hover:bg-bg hover:text-text"
+    >
+      Configure
+    </button>
   );
 }
 
@@ -199,25 +246,27 @@ function VacationCard({
   vacation: VacationResult;
   onConfigure: () => void;
 }) {
+  const periods = groupVacationPeriods(vacation.plannedEntries);
+
   return (
     <div className="rounded-xl border border-border bg-bg-card p-4">
       <div className="flex items-center gap-4">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="text-xs text-text-muted">Vacation days</span>
-            <button
-              onClick={onConfigure}
-              className="text-[10px] text-text-muted underline transition-colors hover:text-text"
-            >
-              configure
-            </button>
+            <span className={CARD_TITLE}>Vacation</span>
+            <ConfigureButton label="Vacation settings" onClick={onConfigure} />
           </div>
-          <div
-            className={`mt-1 text-3xl font-bold tabular-nums ${
-              vacation.remainingDays >= 0 ? "text-emerald-600" : "text-danger"
-            }`}
-          >
-            {formatVacationDays(vacation.remainingDays)}
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span
+              className={`text-3xl font-bold tabular-nums ${
+                vacation.remainingDays >= 0 ? "text-emerald-600" : "text-danger"
+              }`}
+            >
+              {formatVacationDays(vacation.remainingDays)}
+            </span>
+            <span className="text-xs text-text-muted">
+              {vacation.remainingDays === 1 ? "day left" : "days left"}
+            </span>
           </div>
         </div>
         <div className="flex-1 space-y-1 border-l border-border pl-4 text-sm">
@@ -235,7 +284,7 @@ function VacationCard({
             <span className="text-text-muted">After planned</span>
             <span
               className={`font-semibold tabular-nums ${
-                vacation.remainingAfterPlanned >= 0 ? "text-emerald-600" : "text-danger"
+                vacation.remainingAfterPlanned < 0 ? "text-danger" : "text-text"
               }`}
             >
               {formatVacationDays(vacation.remainingAfterPlanned)}
@@ -243,25 +292,19 @@ function VacationCard({
           </div>
         </div>
       </div>
-      {vacation.plannedEntries.length > 0 && (
-        <div className="mt-3 border-t border-border pt-3">
-          <div className="mb-1 text-[10px] font-semibold tracking-wide text-text-muted uppercase">
-            Upcoming
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {vacation.plannedEntries.map((u) => (
-              <span
-                key={u.date}
-                className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary tabular-nums"
-              >
-                {new Date(u.date + "T12:00:00").toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                })}
-                {u.days !== 1 && ` · ${formatVacationDays(u.days)}d`}
-              </span>
-            ))}
-          </div>
+      {periods.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-3">
+          <span className={CARD_TITLE}>Upcoming</span>
+          {periods.map((p) => (
+            <span
+              key={p.start}
+              className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary tabular-nums"
+            >
+              {shortDate(p.start)}
+              {p.end !== p.start && ` – ${shortDate(p.end)}`}
+              {(p.end !== p.start || p.days !== 1) && ` · ${dayCount(p.days)}`}
+            </span>
+          ))}
         </div>
       )}
     </div>
@@ -272,88 +315,51 @@ function LastMonthCard({ summary }: { summary: MonthSummary }) {
   const monthLabel = new Date(summary.monthStart + "T12:00:00").toLocaleDateString("en-US", {
     month: "long",
   });
-  const hasReset = summary.resetPayoutMinutes > 0;
   // What the month itself added, before any payout
   const monthMinutes = summary.deltaMinutes + summary.resetPayoutMinutes;
-  const beforeResetMinutes = summary.flexInMinutes + monthMinutes;
-  const signColor = (m: number) => (m >= 0 ? "text-emerald-600" : "text-danger");
 
   return (
     <div className="rounded-xl border border-border bg-bg-card p-4">
-      <div className="mb-3 flex items-baseline justify-between">
-        <h3 className="text-sm font-semibold text-text">Last month — {monthLabel}</h3>
-        <span className="text-xs text-text-muted tabular-nums">
-          {formatHM(summary.workedMinutes)} / {formatHM(summary.expectedMinutes)} ·{" "}
-          {summary.workdays} days
-        </span>
-      </div>
-      <div className="space-y-1 text-sm">
-        <div className="flex items-center justify-between">
-          <span className="text-text-muted">Opening balance</span>
-          <span className="text-text tabular-nums">{formatFlexMinutes(summary.flexInMinutes)}</span>
-        </div>
-        <div className="flex items-center justify-between">
-          <span className="text-text-muted">Worked vs target</span>
-          <span className={`tabular-nums ${signColor(monthMinutes)}`}>
-            {formatFlexMinutes(monthMinutes)}
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className={CARD_TITLE}>Last month · {monthLabel}</h3>
+        <div className="flex items-baseline gap-3">
+          <span className="text-xs text-text-muted tabular-nums">
+            {formatHM(summary.workedMinutes)} / {formatHM(summary.expectedMinutes)}
           </span>
-        </div>
-        {hasReset && (
-          <>
-            <div className="flex items-center justify-between border-t border-border pt-1">
-              <span className="text-text-muted">Before reset</span>
-              <span className="text-text tabular-nums">
-                {formatFlexMinutes(beforeResetMinutes)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-text-muted">Reset payout</span>
-              <span className="font-semibold text-amber-500 tabular-nums">
-                {formatFlexMinutes(summary.resetPayoutMinutes)}
-              </span>
-            </div>
-          </>
-        )}
-        <div className="flex items-center justify-between border-t border-border pt-1">
-          <span className="font-medium text-text">Closing balance</span>
-          <span className={`font-semibold tabular-nums ${signColor(summary.flexOutMinutes)}`}>
-            {formatFlexMinutes(summary.flexOutMinutes)}
-          </span>
+          <span className={DELTA_COLUMN}>{formatFlexMinutes(monthMinutes)}</span>
         </div>
       </div>
+      {summary.resetPayoutMinutes > 0 && (
+        <div className="mt-1 text-xs text-amber-500 tabular-nums">
+          {formatFlexMinutes(summary.resetPayoutMinutes)} paid out at reset, closing at{" "}
+          {formatFlexMinutes(summary.flexOutMinutes)}
+        </div>
+      )}
     </div>
   );
 }
 
 function WeekRow({ week }: { week: FlexWeek }) {
+  const badge = week.isOngoing ? "open" : week.isPartial ? "partial" : null;
+
   return (
-    <div className="rounded-xl border border-border bg-bg-card p-3">
-      <div className="mb-1 flex items-center justify-between">
+    <div className="rounded-xl border border-border bg-bg-card px-3 py-2">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium text-text">{week.weekLabel}</span>
-          {week.isPartial && (
-            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
-              partial
-            </span>
-          )}
-          {week.isOngoing && (
-            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary">
-              open
+          {badge && (
+            <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-text-muted">
+              {badge}
             </span>
           )}
         </div>
-        <span
-          className={`text-sm font-semibold tabular-nums ${
-            week.deltaMinutes >= 0 ? "text-emerald-600" : "text-danger"
-          }`}
-        >
-          {formatFlexMinutes(week.deltaMinutes)}
-        </span>
-      </div>
-      <div className="flex items-center gap-3 text-xs text-text-muted">
-        <span>Expected: {formatHM(week.expectedMinutes)}</span>
-        <span>Worked: {formatHM(week.workedMinutes)}</span>
-        <span>{week.workdays}d</span>
+        <div className="flex items-baseline gap-3">
+          <span className="text-xs text-text-muted tabular-nums">
+            {formatHM(week.workedMinutes)} / {formatHM(week.expectedMinutes)}
+            {badge && ` · ${dayCount(week.workdays)}`}
+          </span>
+          <span className={DELTA_COLUMN}>{formatFlexMinutes(week.deltaMinutes)}</span>
+        </div>
       </div>
       {week.holidays.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">

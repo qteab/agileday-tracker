@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 
-import { calculateVacation, formatVacationDays } from "../../utils/vacation";
+import { calculateVacation, formatVacationDays, groupVacationPeriods } from "../../utils/vacation";
 import type { TimeEntry } from "../types";
 
 const VACATION_PROJECT = "vac-1";
@@ -145,5 +145,24 @@ describe("formatVacationDays", () => {
 
   it("never shows negative zero", () => {
     expect(formatVacationDays(-0.0000001)).toBe("0");
+  });
+});
+
+describe("groupVacationPeriods", () => {
+  const day = (date: string, days = 1) => ({ date, minutes: days * 480, days });
+
+  it("joins days across weekends, holidays and a year boundary", () => {
+    const dates = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-28", "2027-01-04"];
+    expect(groupVacationPeriods(dates.map((d) => day(d)))).toEqual([
+      { start: "2026-12-21", end: "2026-12-28", days: 4 },
+      { start: "2027-01-04", end: "2027-01-04", days: 1 },
+    ]);
+  });
+
+  it("sums half days and returns nothing for no days", () => {
+    expect(groupVacationPeriods([day("2026-12-21", 0.5), day("2026-12-22")])).toEqual([
+      { start: "2026-12-21", end: "2026-12-22", days: 1.5 },
+    ]);
+    expect(groupVacationPeriods([])).toEqual([]);
   });
 });

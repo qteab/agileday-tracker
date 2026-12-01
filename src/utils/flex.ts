@@ -227,8 +227,10 @@ export function calculateLiveFlex(
 }
 
 export interface MonthStats {
-  /** Minutes worked this calendar month, including today (and extraMinutes). */
+  /** Minutes worked this calendar month through today (and extraMinutes). */
   workedMinutes: number;
+  /** Minutes logged on later dates this month (planned vacation etc.). */
+  bookedMinutes: number;
   /** Full-month target: workdays in the month × 480. */
   expectedMinutes: number;
   /**
@@ -273,10 +275,15 @@ export function calculateMonthStats(
   }
 
   let workedMinutes = extraMinutes;
+  let bookedMinutes = 0;
   let todayWorkedMinutes = extraMinutes;
   for (const entry of entries) {
     if (entry.syncStatus === "unsaved") continue;
-    if (entry.date.startsWith(monthPrefix)) workedMinutes += entry.minutes;
+    if (entry.date.startsWith(monthPrefix)) {
+      // Future-dated entries aren't worked yet, or they'd inflate the pace
+      if (entry.date <= todayStr) workedMinutes += entry.minutes;
+      else bookedMinutes += entry.minutes;
+    }
     if (entry.date === todayStr) todayWorkedMinutes += entry.minutes;
   }
 
@@ -285,6 +292,7 @@ export function calculateMonthStats(
 
   return {
     workedMinutes,
+    bookedMinutes,
     expectedMinutes: workdays * WORKDAY_MINUTES,
     expectedToDateMinutes: workdaysBeforeToday * WORKDAY_MINUTES + todayExpected,
     workdays,
@@ -370,11 +378,20 @@ function getSunday(monday: Date): Date {
 }
 
 /** Format minutes as ±Xh Ym */
+/** Clock-style total for worked/expected time: 47:49 */
+export function formatHM(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h}:${String(m).padStart(2, "0")}`;
+}
+
 export function formatFlexMinutes(minutes: number): string {
   const sign = minutes >= 0 ? "+" : "-";
   const abs = Math.abs(minutes);
   const h = Math.floor(abs / 60);
   const m = abs % 60;
+  if (abs === 0) return "0h";
+  if (h === 0) return `${sign}${m}m`;
   if (m === 0) return `${sign}${h}h`;
   return `${sign}${h}h ${m}m`;
 }

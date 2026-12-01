@@ -457,7 +457,9 @@ describe("formatFlexMinutes", () => {
   it("formats positive flex", () => {
     expect(formatFlexMinutes(150)).toBe("+2h 30m");
     expect(formatFlexMinutes(60)).toBe("+1h");
-    expect(formatFlexMinutes(0)).toBe("+0h");
+    expect(formatFlexMinutes(0)).toBe("0h");
+    expect(formatFlexMinutes(15)).toBe("+15m");
+    expect(formatFlexMinutes(-45)).toBe("-45m");
   });
 
   it("formats negative flex", () => {
@@ -600,6 +602,16 @@ describe("calculateMonthStats", () => {
     expect(result.workdaysToDate).toBe(8);
     // Nothing logged on Jan 12 yet → only the 7 days before count
     expect(result.expectedToDateMinutes).toBe(7 * 480);
+  });
+
+  it("keeps entries later in the month out of worked", () => {
+    const result = calculateMonthStats(
+      [entry("2026-01-12", 240), entry("2026-01-20", 480), entry("2026-01-21", 480)],
+      NO_HOLIDAYS,
+      new Date("2026-01-12T15:00:00")
+    );
+    expect(result.workedMinutes).toBe(240);
+    expect(result.bookedMinutes).toBe(960);
   });
 
   it("excludes holidays from workdays", () => {

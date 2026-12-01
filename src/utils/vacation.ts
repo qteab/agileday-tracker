@@ -76,6 +76,33 @@ export function calculateVacation(
   };
 }
 
+export interface VacationPeriod {
+  start: string; // YYYY-MM-DD
+  end: string; // YYYY-MM-DD
+  days: number;
+}
+
+/**
+ * Collapse date-ascending vacation days into continuous periods. Days at most
+ * `maxGapDays` apart join the same period, so weekends and holiday clusters
+ * (Dec 23 → Dec 28) don't split one vacation.
+ */
+// ponytail: fixed 5-day gap instead of the holiday calendar; two single days
+// that close (Fri + next Wed) merge too. Use real workdays if that bothers.
+export function groupVacationPeriods(days: VacationDayUsage[], maxGapDays = 5): VacationPeriod[] {
+  const periods: VacationPeriod[] = [];
+  for (const day of days) {
+    const last = periods.at(-1);
+    if (last && Date.parse(day.date) - Date.parse(last.end) <= maxGapDays * 86_400_000) {
+      last.end = day.date;
+      last.days += day.days;
+    } else {
+      periods.push({ start: day.date, end: day.date, days: day.days });
+    }
+  }
+  return periods;
+}
+
 /** Format a day count without trailing noise: 25, 12.5, 3.25 */
 export function formatVacationDays(days: number): string {
   const rounded = Math.round(days * 100) / 100;

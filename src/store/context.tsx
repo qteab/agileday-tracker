@@ -790,7 +790,14 @@ function useConnectedDataLoad(
         if (isCancelled()) return;
         dispatch({ type: "SET_ENTRIES", payload: entries });
 
-        void loadAndApplyBalanceConfigs(api, employee.id, pastStr, isCancelled, dispatch);
+        void loadAndApplyBalanceConfigs(
+          api,
+          employee.id,
+          pastStr,
+          futureStr,
+          isCancelled,
+          dispatch
+        );
         void hydrateTaskMetadataForEntries(api, entries, isCancelled, dispatch);
       } catch (err) {
         if (isCancelled()) return;
@@ -808,10 +815,14 @@ function useConnectedDataLoad(
   }, [api, isConnected, syncCounter, dispatch]);
 }
 
+/** How far past the ±30-day window planned vacation is read. */
+const VACATION_LOOKAHEAD_DAYS = 335;
+
 async function loadAndApplyBalanceConfigs(
   api: ApiProvider,
   employeeId: string,
   windowStartDate: string,
+  windowEndDate: string,
   isCancelled: () => boolean,
   dispatch: React.Dispatch<AppAction>
 ) {
@@ -826,26 +837,30 @@ async function loadAndApplyBalanceConfigs(
 
   if (flexConfig) await fetchFlexHolidays(api, flexConfig.startDate, isCancelled, dispatch);
 
-  // Fetch pre-window entries back to the earliest configured start date so
-  // both the flex and vacation balances see their full history.
+  // Fetch entries outside the ±30-day window: back to the earliest configured
+  // start date so both balances see their full history, and a year ahead so
+  // planned vacation past the window shows up.
   const startDates = [flexConfig?.startDate, vacationConfig?.startDate].filter(
     (d): d is string => !!d
   );
   const earliestStart = startDates.sort()[0];
+  // getTimeEntries' endDate is inclusive and the window already has its edge
+  // days, so each range stops a day short of it or that day is counted twice
+  const ranges: [string, string][] = [];
   if (earliestStart && earliestStart < windowStartDate) {
-    try {
-      // getTimeEntries' endDate is inclusive and the window already has its
-      // first day, so stop the day before or that day is counted twice
-      const flexEntries = await api.getTimeEntries(
-        employeeId,
-        earliestStart,
-        addDays(windowStartDate, -1)
-      );
-      if (!isCancelled()) dispatch({ type: "SET_FLEX_ENTRIES", payload: flexEntries });
-    } catch {
-      // Balances will use available entries only
-    }
+    ranges.push([earliestStart, addDays(windowStartDate, -1)]);
   }
+  if (vacationConfig) {
+    ranges.push([addDays(windowEndDate, 1), addDays(windowEndDate, VACATION_LOOKAHEAD_DAYS)]);
+  }
+  if (ranges.length === 0) return;
+  // A failed range is skipped: balances then use the entries that did load
+  const chunks = await Promise.all(
+    ranges.map(([start, end]) =>
+      api.getTimeEntries(employeeId, start, end).catch(() => [] as TimeEntry[])
+    )
+  );
+  if (!isCancelled()) dispatch({ type: "SET_FLEX_ENTRIES", payload: chunks.flat() });
 }
 
 async function fetchFlexHolidays(

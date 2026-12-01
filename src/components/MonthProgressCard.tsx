@@ -1,12 +1,6 @@
-import { formatFlexMinutes, type MonthStats } from "../utils/flex";
+import { formatFlexMinutes, formatHM, type MonthStats } from "../utils/flex";
 
-function formatHM(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h}:${String(m).padStart(2, "0")}`;
-}
-
-/** Worked vs expected hours for the current month, with a circular progress diagram. */
+/** Worked, booked and remaining hours for the current month, with a circular progress diagram. */
 export function MonthProgressCard({
   month,
   now,
@@ -18,16 +12,22 @@ export function MonthProgressCard({
   payoutMinutes: number;
 }) {
   const monthLabel = now.toLocaleDateString("en-US", { month: "long" });
-  const percent =
-    month.expectedMinutes > 0 ? (month.workedMinutes / month.expectedMinutes) * 100 : 0;
+  const share = (minutes: number) =>
+    month.expectedMinutes > 0 ? (minutes / month.expectedMinutes) * 100 : 0;
   const paceDelta = month.workedMinutes - month.expectedToDateMinutes;
-  const onPace = paceDelta >= 0;
+  const leftMinutes = Math.max(
+    0,
+    month.expectedMinutes - month.workedMinutes - month.bookedMinutes
+  );
 
   return (
     <div className="rounded-xl border border-border bg-bg-card p-4">
-      <h3 className="mb-3 text-sm font-semibold text-text">This month — {monthLabel}</h3>
+      <h3 className="mb-3 text-sm font-medium text-text">This month · {monthLabel}</h3>
       <div className="flex items-center gap-4">
-        <MonthDonut percent={percent} />
+        <MonthDonut
+          percent={share(month.workedMinutes)}
+          bookedPercent={share(month.workedMinutes + month.bookedMinutes)}
+        />
         <div className="flex-1 space-y-1 text-sm">
           <div className="flex items-center justify-between">
             <span className="text-text-muted">Worked</span>
@@ -35,31 +35,25 @@ export function MonthProgressCard({
               {formatHM(month.workedMinutes)}
             </span>
           </div>
+          {month.bookedMinutes > 0 && (
+            <div className="flex items-center justify-between">
+              <span className="text-text-muted">Booked ahead</span>
+              <span className="text-text tabular-nums">{formatHM(month.bookedMinutes)}</span>
+            </div>
+          )}
           <div className="flex items-center justify-between">
-            <span className="text-text-muted">Month target</span>
+            <span className="text-text-muted">Left to work</span>
             <span className="text-text tabular-nums">
-              {formatHM(month.expectedMinutes)}
-              <span className="text-text-muted"> · {month.workdays} days</span>
+              {formatHM(leftMinutes)}
+              <span className="text-text-muted"> of {formatHM(month.expectedMinutes)}</span>
             </span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-text-muted">Expected so far</span>
-            <span className="text-text tabular-nums">{formatHM(month.expectedToDateMinutes)}</span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-text-muted">Pace</span>
             <span
-              className={`font-semibold tabular-nums ${onPace ? "text-emerald-600" : "text-danger"}`}
+              className={`font-semibold tabular-nums ${paceDelta < 0 ? "text-danger" : "text-text"}`}
             >
-              {formatFlexMinutes(paceDelta)}
-              <span className="font-normal">
-                {" "}
-                (
-                {month.expectedToDateMinutes > 0
-                  ? Math.round((month.workedMinutes / month.expectedToDateMinutes) * 100)
-                  : 100}
-                %)
-              </span>
+              {paceDelta === 0 ? "On pace" : formatFlexMinutes(paceDelta)}
             </span>
           </div>
           {payoutMinutes > 0 && (
@@ -76,17 +70,33 @@ export function MonthProgressCard({
   );
 }
 
-/** Circular progress: worked vs full-month target; overtime laps the ring in green */
-function MonthDonut({ percent }: { percent: number }) {
+/**
+ * Circular progress: worked vs full-month target, with time booked on later
+ * dates as a fainter arc; overtime laps the ring in green
+ */
+function MonthDonut({ percent, bookedPercent }: { percent: number; bookedPercent: number }) {
   const r = 42;
   const circumference = 2 * Math.PI * r;
   const clamped = Math.max(0, Math.min(percent, 100));
+  const booked = Math.max(0, Math.min(bookedPercent, 100));
   const overtime = Math.max(0, Math.min(percent - 100, 100));
 
   return (
     <div className="relative h-24 w-24 shrink-0">
       <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90">
         <circle cx="50" cy="50" r={r} fill="none" strokeWidth="9" className="stroke-border" />
+        {booked > clamped && (
+          <circle
+            cx="50"
+            cy="50"
+            r={r}
+            fill="none"
+            strokeWidth="9"
+            strokeLinecap="round"
+            strokeDasharray={`${(circumference * booked) / 100} ${circumference}`}
+            className="stroke-primary/30"
+          />
+        )}
         <circle
           cx="50"
           cy="50"
