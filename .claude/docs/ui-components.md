@@ -51,13 +51,13 @@ previously selected project cannot mask a failed fetch.
 
 ### Views
 
-| Component          | File                 | Purpose                                                                                                                                                   |
-| ------------------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **AllocationView** | `AllocationView.tsx` | Week/month allocation vs actual hours comparison. Shows per-project breakdowns.                                                                           |
-| **FinalizeView**   | `FinalizeView.tsx`   | Timesheet submission UI: week summaries, per-day detail, rounding confirmation (15-min increments).                                                       |
-| **FlexView**       | `FlexView.tsx`       | Flex time balance display: hourly delta per week from configured start date.                                                                              |
-| **SettingsView**   | `SettingsView.tsx`   | Tabbed settings: Flex (start date, initial hours), Display (menu-bar mode), Account (appearance/theme, inactivity toggle + minutes, name, email, logout). |
-| **LoginScreen**    | `LoginScreen.tsx`    | OAuth "Sign in with AgileDay" button. Shown when not authenticated.                                                                                       |
+| Component          | File                 | Purpose                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **AllocationView** | `AllocationView.tsx` | Week/month allocation vs actual hours comparison. Shows per-project breakdowns.                                                                                                                                                                                                                                                                                                                                     |
+| **FinalizeView**   | `FinalizeView.tsx`   | Timesheet submission UI: week summaries, per-day detail, rounding confirmation (15-min increments).                                                                                                                                                                                                                                                                                                                 |
+| **FlexView**       | `FlexView.tsx`       | Flex time balance display: hourly delta per week from configured start date.                                                                                                                                                                                                                                                                                                                                        |
+| **SettingsView**   | `SettingsView.tsx`   | Settings menu in three sections. Single-control settings are edited inline in the menu (`InlineRow`); the rest are `PageRow`s that drill into a sub page and show its current value. Tracking (inactivity warning + auto-submit inline, ClickUp), Balances (Flex, Vacation days), Display (theme inline, Entry list, Menu bar), Account (name, email, sign out). Flex and Vacation days rows show the live balance. |
+| **LoginScreen**    | `LoginScreen.tsx`    | OAuth "Sign in with AgileDay" button. Shown when not authenticated.                                                                                                                                                                                                                                                                                                                                                 |
 
 ### Alerts & Indicators
 
@@ -125,7 +125,7 @@ Key behaviors:
 
 ### Dark mode
 
-Theme is a user preference (`DisplayPrefs.theme`: `"system" | "light" | "dark"`, default `"system"`), persisted in `display.json`. The control lives in **Settings → Account → Appearance**.
+Theme is a user preference (`DisplayPrefs.theme`: `"system" | "light" | "dark"`, default `"system"`), persisted in `display.json`. The control lives in **Settings → Display → Theme**.
 
 How it works:
 
