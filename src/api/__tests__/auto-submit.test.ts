@@ -290,6 +290,22 @@ describe("auto-submit resilience", () => {
     expect(statusBodies()).toEqual([{ status: "SAVED" }, { status: "SUBMITTED" }]);
   });
 
+  it("submits the week again when a failed save is retried", async () => {
+    writeFails = true;
+    await expect(provider.createTimeEntry("emp-1", entry())).rejects.toThrow(/API error 500/);
+    writeFails = false;
+    calls = [];
+
+    // Both retry routes: a never-saved entry is created, a known one patched by id.
+    const created = await provider.createTimeEntry("emp-1", entry());
+    const patched = await provider.updateTimeEntry("emp-1", "e-new", { date: DATE, minutes: 60 });
+
+    expect(timeline()).toEqual(["SAVED", "write", "SUBMITTED", "SAVED", "write", "SUBMITTED"]);
+    expect(created.status).toBe("SUBMITTED");
+    expect(patched.status).toBe("SUBMITTED");
+    expect(cardStatuses[WEEK]).toBe("SUBMITTED");
+  });
+
   it("leaves a week holding an APPROVED entry untouched", async () => {
     // Moving the timecard would cascade onto the approved entry and revert a
     // manager's decision, which the settings copy promises it never does.
