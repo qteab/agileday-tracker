@@ -101,6 +101,7 @@ export function usePersistEntry(entry: TimeEntry) {
               id: saved.id,
               description: saved.description,
               minutes: saved.minutes,
+              status: saved.status,
               syncStatus: "synced",
             },
           },
@@ -461,6 +462,7 @@ export function ProjectCard({
             updates: {
               projectId: saved.projectId,
               taskId: saved.taskId,
+              status: saved.status,
               syncStatus: "synced",
             },
           },

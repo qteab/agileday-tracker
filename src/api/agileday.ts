@@ -347,21 +347,32 @@ export function createAgileDayProvider(
     },
   };
 
+  const submitted = (e: TimeEntry): TimeEntry => ({ ...e, status: "SUBMITTED" });
+
   // Writes are bracketed, reads are not: only a write needs the week it touches
   // unsubmitted around it.
   return {
     ...base,
     createTimeEntry: (employeeId, entry) =>
-      withAutoSubmit(employeeId, [entry.date], () => base.createTimeEntry(employeeId, entry)),
+      withAutoSubmit(
+        employeeId,
+        [entry.date],
+        () => base.createTimeEntry(employeeId, entry),
+        submitted
+      ),
     updateTimeEntry: (employeeId, id, updates) =>
-      withAutoSubmit(employeeId, [updates.date], () =>
-        base.updateTimeEntry(employeeId, id, updates)
+      withAutoSubmit(
+        employeeId,
+        [updates.date],
+        () => base.updateTimeEntry(employeeId, id, updates),
+        submitted
       ),
     batchUpdateEntries: (employeeId, updates) =>
       withAutoSubmit(
         employeeId,
         updates.map((u) => u.date),
-        () => base.batchUpdateEntries(employeeId, updates)
+        () => base.batchUpdateEntries(employeeId, updates),
+        (entries) => entries.map(submitted)
       ),
     deleteTimeEntry: (ids, dates) =>
       withAutoSubmit(employeeIdFromToken(getAuthState()?.accessToken), dates ?? [], () =>

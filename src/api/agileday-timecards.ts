@@ -109,7 +109,13 @@ async function isMovable(timecards: TimecardApi, employeeId: string, week: Week)
 export type AutoSubmitBracket = <T>(
   employeeId: string | null,
   dates: Array<string | undefined>,
-  write: () => Promise<T>
+  write: () => Promise<T>,
+  /**
+   * Applied to the result once every touched week is submitted again. The write
+   * itself answers from inside the unsubmitted window, so its entries still say
+   * SAVED; this is where the caller corrects them.
+   */
+  onSubmitted?: (result: T) => T
 ) => Promise<T>;
 
 /**
@@ -130,7 +136,8 @@ export function createAutoSubmitBracket(
   async function bracketed<T>(
     employeeId: string,
     dates: Array<string | undefined>,
-    write: () => Promise<T>
+    write: () => Promise<T>,
+    onSubmitted?: (result: T) => T
   ): Promise<T> {
     const weeks = distinctWeeks(dates);
     if (weeks.length === 0) return write();
@@ -141,32 +148,39 @@ export function createAutoSubmitBracket(
     }
     if (movable.length === 0) return write();
 
-    const moveAll = async (status: TimecardStatus): Promise<void> => {
+    const moveAll = async (status: TimecardStatus): Promise<boolean> => {
+      let ok = true;
       for (const { weekStart, month } of movable) {
         try {
           await timecards.setTimesheetStatus(employeeId, weekStart, month, status);
         } catch {
           posthogLogger?.warn("agileday_auto_submit_status_failed", { target_status: status });
+          ok = false;
         }
       }
+      return ok;
     };
 
     await moveAll("SAVED");
+    let result: T;
+    let submitted = false;
     try {
-      return await write();
+      result = await write();
     } finally {
       // Resubmit even when the write threw, so a failed save never leaves the
       // week sitting unsubmitted with nothing to tell the user.
-      await moveAll("SUBMITTED");
+      submitted = await moveAll("SUBMITTED");
     }
+    const allSubmitted = submitted && movable.length === weeks.length;
+    return allSubmitted && onSubmitted ? onSubmitted(result) : result;
   }
 
   // One bracket at a time: an overlapping write would otherwise land just after
   // the first one resubmitted the week, on entries that are locked again.
   let tail: Promise<unknown> = Promise.resolve();
-  return function withAutoSubmit(employeeId, dates, write) {
+  return function withAutoSubmit(employeeId, dates, write, onSubmitted) {
     if (!isEnabled() || !employeeId) return write();
-    const run = tail.then(() => bracketed(employeeId, dates, write));
+    const run = tail.then(() => bracketed(employeeId, dates, write, onSubmitted));
     tail = run.catch(() => {});
     return run;
   };

@@ -106,6 +106,18 @@ describe("createAutoSubmitBracket", () => {
     expect(order).toEqual(["SAVED", "write", "SUBMITTED", "SAVED", "write", "SUBMITTED"]);
   });
 
+  it("hands the result to onSubmitted only when the week ended up submitted", async () => {
+    const mark = (r: string) => `${r}+submitted`;
+    const ok = createAutoSubmitBracket(fakeTimecards().api, () => true);
+    await expect(ok("emp-1", ["2026-11-23"], wrote, mark)).resolves.toBe("written+submitted");
+
+    const refused = createAutoSubmitBracket(fakeTimecards({ statusFails: true }).api, () => true);
+    await expect(refused("emp-1", ["2026-11-23"], wrote, mark)).resolves.toBe("written");
+
+    const approved = createAutoSubmitBracket(fakeTimecards({ approved: true }).api, () => true);
+    await expect(approved("emp-1", ["2026-11-23"], wrote, mark)).resolves.toBe("written");
+  });
+
   it("resubmits even when the write throws", async () => {
     const { api, setTimesheetStatus } = fakeTimecards();
     const bracket = createAutoSubmitBracket(api, () => true);
