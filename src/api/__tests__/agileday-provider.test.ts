@@ -1131,4 +1131,26 @@ describe("getAllocationDays", () => {
       /403/
     );
   });
+
+  it("throws when the body is not a list so the caller can fall back", async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ data: [reportRow({})] }));
+
+    await expect(provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01")).rejects.toThrow(
+      /expected a list/
+    );
+  });
+
+  it("drops rows with zero or negative minutes", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse([
+        reportRow({ allocatedMinutes: 0 }),
+        reportRow({ allocatedMinutes: -60 }),
+        reportRow({ date: "2026-12-02", allocatedMinutes: 240 }),
+      ])
+    );
+
+    const days = await provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01");
+
+    expect(days.map((d) => d.date)).toEqual(["2026-12-02"]);
+  });
 });

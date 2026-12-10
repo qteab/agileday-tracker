@@ -58,6 +58,9 @@ function toAllocationDay(row: AllocationReportRow): AllocationDay | null {
 
   const minutes = rowMinutes(row);
   if (minutes === null) return null;
+  // Zero or negative time adds nothing to an allocation; skipping it keeps
+  // day totals and project totals in step.
+  if (minutes <= 0) return null;
 
   const projectName = nonEmptyString(row.projectName) ?? "";
   const openingId = nonEmptyString(row.openingId);
@@ -66,7 +69,11 @@ function toAllocationDay(row: AllocationReportRow): AllocationDay | null {
 }
 
 export function toAllocationDays(rows: unknown): AllocationDay[] {
-  if (!Array.isArray(rows)) return [];
+  // A body of another shape would silently read as "no allocation"; throwing
+  // sends the caller to the estimate instead.
+  if (!Array.isArray(rows)) {
+    throw new Error("Allocation report: expected a list of rows");
+  }
 
   const days: AllocationDay[] = [];
   for (const row of rows as unknown[]) {

@@ -144,3 +144,41 @@ export function allocationFetchRange(now: Date): { start: string; endExclusive: 
   const end = sunday > monthLast ? sunday : monthLast;
   return { start, endExclusive: addDays(end, 1) };
 }
+
+/** Every date in the inclusive range [start, end]. */
+export function datesBetween(start: string, end: string): string[] {
+  const dates: string[] = [];
+  for (let date = start; date <= end; date = addDays(date, 1)) {
+    dates.push(date);
+  }
+  return dates;
+}
+
+interface DateRange {
+  start: string;
+  endExclusive: string;
+}
+
+/** Identifies one allocation fetch: who it is for and which dates it covers. */
+export function allocationRequestKey(employeeId: string, range: DateRange): string {
+  return `${employeeId}|${range.start}|${range.endExclusive}`;
+}
+
+/**
+ * True when the cached days already cover `range` and are younger than
+ * `ttlMs`, so a non-forced fetch can be skipped.
+ */
+export function isAllocationCacheFresh(
+  cachedRange: DateRange | null,
+  fetchedAt: number | null,
+  range: DateRange,
+  nowMs: number,
+  ttlMs: number
+): boolean {
+  if (cachedRange === null || fetchedAt === null) return false;
+
+  const isSameRange =
+    cachedRange.start === range.start && cachedRange.endExclusive === range.endExclusive;
+  const age = nowMs - fetchedAt;
+  return isSameRange && age < ttlMs;
+}

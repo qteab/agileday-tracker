@@ -79,12 +79,12 @@ AgileDay requires `Origin: https://qvik.agileday.io` header on all requests (Tau
 Tests live mostly in `src/api/__tests__/` (plus `src/utils/__tests__/` and `src/store/__tests__/`):
 
 - `mock-provider.test.ts` — 45 tests for the ApiProvider contract via mock implementation
-- `agileday-provider.test.ts` — 42 tests for the AgileDay client (mocked fetch, JWT decode, auth flow, global default tasks)
+- `agileday-provider.test.ts` — 61 tests for the AgileDay client (mocked fetch, JWT decode, auth flow, global default tasks, allocation report)
 - `entry-sync.test.ts` — 15 tests for the create/update/delete/read sync journey
 - `global-tasks.test.ts` — 13 tests for tenant global-default discovery via `/v2/task`
-- Plus flex, vacation, rounding, holidays, date-range, week, description, task-picker and inactivity suites
+- Plus flex, vacation, rounding, holidays, date-range, week, description, task-picker, inactivity and allocation suites
 
-Total: 314 tests. Run a single file: `npx vitest run src/api/__tests__/mock-provider.test.ts`
+Total: 487 tests. Run a single file: `npx vitest run src/api/__tests__/mock-provider.test.ts`
 
 ## CI/CD
 
@@ -117,5 +117,5 @@ Comprehensive specs for AI agents and contributors in `.claude/docs/`:
 - [API & Auth](.claude/docs/api-and-auth.md) — AgileDay REST endpoints, OAuth 2.1 PKCE flow, token management, ApiProvider interface
 - [UI Components](.claude/docs/ui-components.md) — All components, layout structure, hooks, styling (Tailwind theme)
 - [Conventions](.claude/docs/conventions.md) — TypeScript strict mode, oxfmt/oxlint config, React patterns, naming, file organization
-- [Testing](.claude/docs/testing.md) — Vitest setup, 300 tests, test patterns, coverage scope
+- [Testing](.claude/docs/testing.md) — Vitest setup, 487 tests, test patterns, coverage scope
 - [Domain Glossary](.claude/docs/domain.md) — AgileDay concepts, entry status lifecycle, app-specific terms

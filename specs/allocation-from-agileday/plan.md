@@ -177,3 +177,13 @@ day`, which is at most about 6 weeks and stays inside the 3-month limit.
 | AC-3 | If the reporting endpoint fails, the tab still shows allocations, marked as estimated | 7, 9 | Manual with the reporting path forced to fail |
 | AC-4 | No financial or personal fields from the report are kept in state | 1 | Unit test on the mapping |
 | AC-5 | Docs describe the endpoint, the fallback and the lag | 8 | Review |
+
+## Review follow-up (2026-12-10)
+
+An independent review of PR #99 found no bugs on the main path. Fixed in a follow-up commit:
+
+- The fallback fetches holidays for its own range (`loadAllocationDays` in `src/utils/load-allocation-days.ts`) instead of using `state.holidays`, which only flex users have and only up to the current year. This also removes the stale-estimate cache when holidays load late.
+- Fetches are keyed by employee + range; only the latest fetch's answer is stored. A week/month change during a fetch now refetches, and a late answer after logout or unmount is dropped.
+- A report body that isn't a list throws, so it falls back instead of showing zero. Rows with zero or negative minutes are dropped.
+- The header total is summed over the period's dates and rounded once.
+- Tests for the loader, cache check, request key and date list; doc and CLAUDE.md test counts brought up to date.

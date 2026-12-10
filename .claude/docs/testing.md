@@ -32,7 +32,7 @@ src/store/__tests__/
   inactivity-reducer.test.ts      — Idle state transitions
 ```
 
-Total: 475 tests.
+Total: 487 tests.
 
 ## Test Patterns
 

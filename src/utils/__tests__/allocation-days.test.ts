@@ -6,6 +6,9 @@ import {
   allocatedMinutesOn,
   allocationDaysFromOpenings,
   allocationFetchRange,
+  allocationRequestKey,
+  datesBetween,
+  isAllocationCacheFresh,
 } from "../allocation-days";
 
 function opening(overrides: Partial<Allocation> = {}): Allocation {
@@ -181,5 +184,56 @@ describe("allocationFetchRange", () => {
     const range = allocationFetchRange(new Date(2026, 11, 30, 10));
 
     expect(range).toEqual({ start: "2026-12-01", endExclusive: "2027-01-04" });
+  });
+});
+
+describe("datesBetween", () => {
+  it("lists every date in an inclusive range, across a year boundary", () => {
+    expect(datesBetween("2026-12-30", "2027-01-02")).toEqual([
+      "2026-12-30",
+      "2026-12-31",
+      "2027-01-01",
+      "2027-01-02",
+    ]);
+  });
+});
+
+describe("allocationRequestKey", () => {
+  it("differs when the range or the employee changes", () => {
+    const december = { start: "2026-11-30", endExclusive: "2027-01-04" };
+    const january = { start: "2026-12-28", endExclusive: "2027-02-01" };
+
+    const base = allocationRequestKey("emp-1", december);
+
+    expect(allocationRequestKey("emp-1", december)).toBe(base);
+    expect(allocationRequestKey("emp-1", january)).not.toBe(base);
+    expect(allocationRequestKey("emp-2", december)).not.toBe(base);
+  });
+});
+
+describe("isAllocationCacheFresh", () => {
+  const RANGE = { start: "2026-11-30", endExclusive: "2027-01-04" };
+  const HOUR = 60 * 60 * 1000;
+  const TTL = 24 * HOUR;
+  const FETCHED_AT = 1_000_000_000;
+
+  it("is fresh for the same range inside the TTL", () => {
+    const nowMs = FETCHED_AT + HOUR;
+    expect(isAllocationCacheFresh(RANGE, FETCHED_AT, RANGE, nowMs, TTL)).toBe(true);
+  });
+
+  it("is stale once the TTL has passed", () => {
+    const nowMs = FETCHED_AT + TTL;
+    expect(isAllocationCacheFresh(RANGE, FETCHED_AT, RANGE, nowMs, TTL)).toBe(false);
+  });
+
+  it("is stale when the week or month has moved on", () => {
+    const nextRange = { start: "2026-12-28", endExclusive: "2027-02-01" };
+    const nowMs = FETCHED_AT + HOUR;
+    expect(isAllocationCacheFresh(RANGE, FETCHED_AT, nextRange, nowMs, TTL)).toBe(false);
+  });
+
+  it("is stale when nothing has been fetched yet", () => {
+    expect(isAllocationCacheFresh(null, null, RANGE, FETCHED_AT, TTL)).toBe(false);
   });
 });
