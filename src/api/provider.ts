@@ -1,4 +1,13 @@
-import type { Allocation, Employee, Holiday, Project, ProjectType, Task, TimeEntry } from "./types";
+import type {
+  Allocation,
+  AllocationDay,
+  Employee,
+  Holiday,
+  Project,
+  ProjectType,
+  Task,
+  TimeEntry,
+} from "./types";
 
 export interface MyProjectInfo {
   id: string;
@@ -30,6 +39,15 @@ export interface ApiProvider {
   /** Submit the timecard for one week of one month (weekStart = Monday, month = 1st). */
   submitTimesheet(employeeId: string, weekStart: string, month: string): Promise<void>;
   getAllocations(employeeId: string): Promise<Allocation[]>;
+  /**
+   * Per-day allocated minutes for the employee, as AgileDay calculates them.
+   * `endDateExclusive` is the day after the last day wanted.
+   */
+  getAllocationDays(
+    employeeId: string,
+    startDate: string,
+    endDateExclusive: string
+  ): Promise<AllocationDay[]>;
   getMyProjects(employeeId: string): Promise<MyProjectInfo[]>;
   getHolidays(countryCode: string, startDate: string, endDate: string): Promise<Holiday[]>;
 }

@@ -71,6 +71,7 @@ AgileDay requires `Origin: https://qvik.agileday.io` header on all requests (Tau
 - Submitting: `POST /v1/timesheets/by-employee/month/{month}` (employee filter) to find the timecard for week+month, then `POST /v1/time_entry/employee/id/{id}/time_card/id/{timeCardId}` with `{status: "SUBMITTED"}`. AgileDay keeps one timecard per week **per month**, so a week crossing a month boundary is two timesheets (`getTimesheetPeriod` in `src/utils/week.ts`).
 - Projects: `GET /v1/project?projectStage=ACTIVE`
 - Allocated projects: `GET /v2/opening` with employee filter
+- Allocated hours (Allocation tab): `GET /v1/allocation_reporting/employee/id/{id}?startDate=&endDate=` — AgileDay's per-day numbers, `endDate` exclusive, up to a day behind. Falls back to an estimate from `/v2/opening` if it fails.
 - Tasks: `GET /v1/project/id/{id}/task`
 
 ## Testing

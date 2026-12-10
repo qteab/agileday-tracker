@@ -69,7 +69,9 @@ interface AppState {
   tasks: Task[];
   taskBillableById: Record<string, boolean>;
   entries: TimeEntry[]; // last 30 days + 30 days ahead
-  allocations: Allocation[];
+  allocationDays: AllocationDay[]; // per day per opening, for allocationRange
+  allocationRange: { start: string; endExclusive: string } | null; // this week ∪ this month
+  allocationSource: "agileday" | "estimate" | null;
   allocationsFetchedAt: number | null;
   timer: TimerState; // isRunning, projectId, taskId, startTime
   flexConfig: FlexConfig | null;
@@ -102,6 +104,14 @@ On auth, `context.tsx` loads data in this order:
 5. Background: task billable flags for all projects with entries
 
 Sync can be re-triggered via tray menu (Cmd+R) or the `sync-data` event, which increments `syncCounter` and re-runs the data load effect.
+
+## Allocated Hours
+
+AgileDay is the source of truth for allocated hours, so the Allocation tab adds up AgileDay's own per-day numbers instead of working them out. `AllocationView` calls `getAllocationDays` (`/v1/allocation_reporting/employee/id/{id}`) for the range covering this week and this month (`allocationFetchRange`), and sums the days with `allocatedMinutesOn` / `allocatedByProject` (`src/utils/allocation-days.ts`). Minutes may be fractional and are rounded once, after summing.
+
+If the report can't be read (a role without access, an error), the view falls back to `getAllocations` (`/v2/opening`) and `allocationDaysFromOpenings`: percentage × 8h on each weekday inside the opening, Swedish public holidays left out. Holidays are only in state when flex is set up. `allocationSource` is then `"estimate"` and the header shows "Estimated". Both confirmed and tentative openings count, in both modes.
+
+The report is recalculated nightly, so an allocation changed today shows tomorrow. The cache lasts 24h, and the data is fetched again when the week or month changes or on manual refresh. The app only ever asks for the signed-in employee's own report.
 
 ## Timer Flow
 

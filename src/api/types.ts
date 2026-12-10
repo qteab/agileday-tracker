@@ -70,6 +70,19 @@ export interface Allocation {
   periods: AllocationPeriod[];
 }
 
+/**
+ * One opening's allocated time on one day, as AgileDay calculates it
+ * (working days only, public holidays already left out).
+ */
+export interface AllocationDay {
+  date: string; // YYYY-MM-DD
+  projectId: string;
+  projectName: string;
+  openingId: string | null;
+  /** May be fractional (e.g. 183.552); round only when displaying. */
+  minutes: number;
+}
+
 export interface Holiday {
   date: string; // YYYY-MM-DD
   name: string;

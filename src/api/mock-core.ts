@@ -1,3 +1,4 @@
+import { allocationDaysFromOpenings } from "../utils/allocation-days";
 import { getTimesheetPeriod } from "../utils/week";
 import type { ApiProvider } from "./provider";
 import type { Allocation, Employee, Project, Task, TimeEntry } from "./types";
@@ -202,6 +203,12 @@ export function createMockProvider(
 
     getAllocations(_employeeId: string) {
       return Promise.resolve(allocations);
+    },
+
+    getAllocationDays(_employeeId: string, startDate: string, endDateExclusive: string) {
+      const noHolidays = new Set<string>();
+      const days = allocationDaysFromOpenings(allocations, startDate, endDateExclusive, noHolidays);
+      return Promise.resolve(days);
     },
 
     getMyProjects(_employeeId: string) {
