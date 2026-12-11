@@ -13,6 +13,7 @@ import {
   clampInactivityMinutes,
   INACTIVITY_MIN_MINUTES,
   INACTIVITY_MAX_MINUTES,
+  type Brand,
   type MenuBarMode,
   type ThemeMode,
   type ListAutoCollapse,
@@ -99,6 +100,8 @@ const ICONS = {
   menubar: "M4 9h16M4 6a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V6z",
   // Split circle: reads as "light/dark" whichever theme is picked
   theme: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 3v18",
+  // Paint swatch
+  brand: "M4 4h16v6H4zM10 10v4h4v-4M11 14h2v6h-2z",
   chevron: "M9 5l7 7-7 7",
   user: "M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z",
 };
@@ -312,24 +315,53 @@ const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
+const BRAND_OPTIONS: { value: Brand; label: string }[] = [
+  { value: "qte", label: "QTE" },
+  { value: "qvik", label: "Qvik" },
+];
+
 function ThemeRow() {
+  return (
+    <>
+      <SegmentedPrefRow label="Theme" icon={ICONS.brand} field="brand" options={BRAND_OPTIONS} />
+      <SegmentedPrefRow
+        label="Appearance"
+        icon={ICONS.theme}
+        field="theme"
+        options={THEME_OPTIONS}
+      />
+    </>
+  );
+}
+
+function SegmentedPrefRow<K extends "theme" | "brand">({
+  label,
+  icon,
+  field,
+  options,
+}: {
+  label: string;
+  icon: string;
+  field: K;
+  options: { value: DisplayPrefs[K]; label: string }[];
+}) {
   const { displayPrefs } = useApp().state;
   const persist = usePersistPrefs();
 
   return (
-    <InlineRow label="Theme" icon={<Icon d={ICONS.theme} />}>
+    <InlineRow label={label} icon={<Icon d={icon} />}>
       <div className="flex shrink-0 overflow-hidden rounded-full border border-border">
-        {THEME_OPTIONS.map((opt) => (
+        {options.map((opt) => (
           <button
             key={opt.value}
-            aria-pressed={displayPrefs.theme === opt.value}
+            aria-pressed={displayPrefs[field] === opt.value}
             onClick={() => {
-              if (opt.value !== displayPrefs.theme) {
-                void persist({ ...displayPrefs, theme: opt.value });
+              if (opt.value !== displayPrefs[field]) {
+                void persist({ ...displayPrefs, [field]: opt.value });
               }
             }}
             className={`rounded-full px-3 py-1 text-xs font-medium transition-all ${
-              displayPrefs.theme === opt.value
+              displayPrefs[field] === opt.value
                 ? "bg-primary text-white"
                 : "bg-transparent text-text-muted hover:text-text"
             }`}

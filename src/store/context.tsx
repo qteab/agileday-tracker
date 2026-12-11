@@ -39,7 +39,7 @@ import type { Project, TimeEntry } from "../api/types";
 import { addDays } from "../utils/date-range";
 import { applyTheme, watchSystemTheme } from "../utils/theme";
 import { loadDisplayPrefs } from "./display-store";
-import type { ThemeMode } from "./display-store";
+import type { Brand, ThemeMode } from "./display-store";
 import { loadFlexConfig } from "./flex-store";
 import { appReducer, initialState, type AppState, type AppAction } from "./reducer";
 import { loadTimerState, saveTimerState, clearTimerState } from "./timer-store";
@@ -132,7 +132,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useTrayMenuSyncTrigger(setSyncCounter);
   useVisibilityTokenRefresh(authStateRef, setAuthState);
   useDisplayPrefsBootstrap(dispatch);
-  useThemeSync(state.displayPrefs.theme);
+  useThemeSync(state.displayPrefs.theme, state.displayPrefs.brand);
   useInactivitySync(dispatch);
   useWindowDockSnap();
   useTimerRestore(dispatch, setTimerLoaded);
@@ -328,14 +328,14 @@ function useDisplayPrefsBootstrap(dispatch: React.Dispatch<AppAction>) {
 
 // Apply the chosen theme to the document, and while "system" is selected keep
 // it in sync with live macOS appearance changes.
-function useThemeSync(mode: ThemeMode) {
+function useThemeSync(mode: ThemeMode, brand: Brand) {
   useEffect(() => {
-    applyTheme(mode);
+    applyTheme(mode, brand);
     if (mode !== "system") return;
     return watchSystemTheme(() => {
       applyTheme("system");
     });
-  }, [mode]);
+  }, [mode, brand]);
 }
 
 // Persist where the user drags the window. Dropping it near the top edge

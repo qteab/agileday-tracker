@@ -88,7 +88,7 @@ interface BarSegment {
 }
 
 const SEGMENT_FALLBACK_COLOR = "#9CA3AF";
-const BILLABLE_COLOR = "#7A59FC"; // matches --color-primary
+const BILLABLE_COLOR = "var(--color-primary)";
 const NON_BILLABLE_COLOR = "#D1CCC9"; // matches the bar's empty track tint
 
 function StackedBar({ segments, totalMinutes }: { segments: BarSegment[]; totalMinutes: number }) {

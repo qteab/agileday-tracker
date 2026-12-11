@@ -1,5 +1,6 @@
 @import url("https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap");
 @import "tailwindcss";
+@import "@fontsource-variable/manrope";
 
 @theme {
   --color-primary: #5519d5;
@@ -18,6 +19,10 @@
   --color-billable-off: #c9bfbf;
   --color-tab-track: #e5e0de;
   --color-bg-edit: #faf6ff;
+  /* What `text-primary` renders as. Split from --color-primary so a brand can
+     keep its primary for fills only (Qvik: "never use Blue text"). */
+  --text-color-primary: var(--color-primary);
+  --font-brand: "Source Sans 3";
 }
 
 /*
@@ -44,14 +49,78 @@
   --color-bg-edit: #322a44;
 }
 
+/*
+ * Brand themes: `data-brand` on <html> is set by utils/theme.ts. "qte" is the
+ * default above; "qvik" follows the Qvik brand 2026 guidelines — Light/White
+ * surfaces, black text, Blue for primary actions only, Orange as the accent,
+ * Maroon for dark surfaces. Manrope is the brand's documented fallback for
+ * OT Rima.
+ */
+:root[data-brand="qvik"] {
+  --color-primary: #311fff;
+  --color-primary-dark: #2415cc;
+  --color-primary-light: #ed7b35;
+  --color-bg: #efefe5;
+  --color-bg-card: #ffffff;
+  --color-bg-dark: #2a031b;
+  --color-text: #000000;
+  --color-text-muted: #45453f;
+  --color-text-subtle: #76766c;
+  --color-border: #dcdcd0;
+  --color-divider: #dcdcd0;
+  --color-billable-off: #c8c8bc;
+  --color-tab-track: #e2e2d6;
+  --color-bg-edit: #fdf1e7;
+  --text-color-primary: var(--color-text);
+  --font-brand: "Manrope Variable";
+  /* The brand sets type in Light and Regular only (Regular maps to Manrope
+     Regular/Medium), so the heavier utilities all land on Medium. */
+  --font-weight-medium: 500;
+  --font-weight-semibold: 500;
+  --font-weight-bold: 500;
+}
+
+/* Qvik type rules. Unlayered, so they win over Tailwind's utilities. */
+/* Headline-size text is Light. */
+:root[data-brand="qvik"] .text-3xl {
+  font-weight: 300;
+}
+/* Eyebrow and button labels: uppercase with 5% letter spacing. */
+:root[data-brand="qvik"] .uppercase {
+  letter-spacing: 0.05em;
+}
+/* Links are text-coloured, so they are always underlined (in QTE they are
+   purple and underline on hover). */
+:root[data-brand="qvik"] a,
+:root[data-brand="qvik"] .hover\:underline {
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+}
+
+:root[data-brand="qvik"].dark {
+  /* Black surfaces with white text (a brand pairing); Maroon only as a small
+     accent, since a full maroon background was hard to read. */
+  --color-bg: #000000;
+  --color-bg-card: #181816;
+  --color-bg-dark: #efefe5;
+  --color-text: #ffffff;
+  --color-text-muted: #bdbdb4;
+  --color-text-subtle: #8c8c84;
+  --color-border: #34342f;
+  --color-divider: #262623;
+  --color-billable-off: #55554e;
+  --color-tab-track: #2a2a27;
+  --color-bg-edit: #2a031b;
+}
+
 body {
   margin: 0;
   padding: 0;
   background-color: var(--color-bg);
   color: var(--color-text);
   font-family:
-    "Source Sans 3", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
-    Arial, sans-serif;
+    var(--font-brand), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
