@@ -1,4 +1,4 @@
-import type { ThemeMode } from "../store/display-store";
+import type { Brand, ThemeMode } from "../store/display-store";
 
 export type ResolvedTheme = "light" | "dark";
 
@@ -17,13 +17,15 @@ export function resolveTheme(mode: ThemeMode): ResolvedTheme {
 /**
  * Apply the resolved theme to the document. The `dark` class on <html> is what
  * the `:root.dark` CSS variable overrides in index.css hook into; `colorScheme`
- * keeps native form controls and scrollbars in step.
+ * keeps native form controls and scrollbars in step. `data-brand` selects the
+ * brand palette (`:root[data-brand="qvik"]`); leaving it out keeps the current one.
  */
-export function applyTheme(mode: ThemeMode): void {
+export function applyTheme(mode: ThemeMode, brand?: Brand): void {
   const resolved = resolveTheme(mode);
   const root = document.documentElement;
   root.classList.toggle("dark", resolved === "dark");
   root.style.colorScheme = resolved;
+  if (brand) root.setAttribute("data-brand", brand);
 }
 
 /** Notify when the OS appearance changes — only meaningful while mode is "system". */

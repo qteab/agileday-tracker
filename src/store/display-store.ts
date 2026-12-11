@@ -5,6 +5,9 @@ export type MenuBarMode = "off" | "compact" | "full";
 /** "system" follows the macOS appearance via prefers-color-scheme. */
 export type ThemeMode = "system" | "light" | "dark";
 
+/** Brand palette + typeface. Each has a light and a dark variant (ThemeMode). */
+export type Brand = "qte" | "qvik";
+
 /**
  * Which entry cards in the day list start collapsed:
  * - "off":   nothing is auto-collapsed
@@ -29,6 +32,7 @@ export interface DisplayPrefs {
   /** Show the bear icon next to the menu bar time, or just the text. */
   showTrayIcon: boolean;
   theme: ThemeMode;
+  brand: Brand;
   /** Warn after this many idle minutes while a timer runs. Off by default. */
   inactivityEnabled: boolean;
   inactivityMinutes: number;
@@ -48,6 +52,7 @@ export const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
   menuBarMode: "compact",
   showTrayIcon: true,
   theme: "system",
+  brand: "qte",
   inactivityEnabled: false,
   inactivityMinutes: 10,
   listAutoCollapse: "weeks",
@@ -79,6 +84,7 @@ interface LegacyDisplayPrefs {
   menuBarMode?: MenuBarMode;
   showTrayIcon?: boolean;
   theme?: ThemeMode;
+  brand?: Brand;
   inactivityEnabled?: boolean;
   inactivityMinutes?: number;
   listAutoCollapse?: ListAutoCollapse;
@@ -91,6 +97,7 @@ interface LegacyDisplayPrefs {
 export function normalizeDisplayPrefs(saved: LegacyDisplayPrefs | null): DisplayPrefs {
   if (!saved) return { ...DEFAULT_DISPLAY_PREFS };
   const theme: ThemeMode = saved.theme ?? DEFAULT_DISPLAY_PREFS.theme;
+  const brand: Brand = saved.brand === "qvik" ? "qvik" : "qte";
   const inactivityEnabled = saved.inactivityEnabled ?? DEFAULT_DISPLAY_PREFS.inactivityEnabled;
   const inactivityMinutes = clampInactivityMinutes(
     saved.inactivityMinutes ?? DEFAULT_DISPLAY_PREFS.inactivityMinutes
@@ -113,6 +120,7 @@ export function normalizeDisplayPrefs(saved: LegacyDisplayPrefs | null): Display
     menuBarMode,
     showTrayIcon,
     theme,
+    brand,
     inactivityEnabled,
     inactivityMinutes,
     listAutoCollapse,

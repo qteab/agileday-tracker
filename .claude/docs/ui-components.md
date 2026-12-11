@@ -133,6 +133,16 @@ How it works:
 - `index.css` defines `:root.dark { … }` overriding the same `@theme` variable _values_. Because components reference semantic vars (`bg-bg`, `text-text`, `bg-bg-card`, `border-border`, …), the whole UI flips with no `dark:` utilities.
 - `useThemeSync` (in `context.tsx`) applies the theme on pref change and, while `"system"`, listens for live OS appearance changes. `main.tsx` calls `applyTheme("system")` before first paint to avoid a flash.
 
+### Brand themes
+
+`DisplayPrefs.brand` (`"qte" | "qvik"`, default `"qte"`) picks the palette and typeface; **Settings → Display → Theme**. The light/dark preference above is the **Appearance** row and applies to either brand.
+
+- `applyTheme(mode, brand)` sets `data-brand` on `<html>`; `index.css` overrides the same variables in `:root[data-brand="qvik"]` and `:root[data-brand="qvik"].dark`.
+- Qvik (brand 2026 guidelines): Light `#EFEFE5` / White surfaces, Black text, Blue `#311FFF` for primary fills only, Orange `#ED7B35` accent. Dark mode is Black with White text and the same Blue; Maroon `#2A031B` is only the editor-focus accent. Font is Manrope (the brand's fallback for OT Rima), bundled via `@fontsource-variable/manrope`.
+- `--text-color-primary` is what `text-primary` renders as. Qvik maps it to the text colour because the brand never uses Blue text.
+- Qvik type rules (also in `index.css`, scoped to `[data-brand="qvik"]`): `font-medium`/`semibold`/`bold` all render at 500, `text-3xl` is Light (300), `uppercase` gets 5% letter spacing, and links (`a`, `.hover:underline`) are always underlined.
+- Adding a brand: one more `:root[data-brand="…"]` block (+ `.dark`), a `Brand` union member, and a `BRAND_OPTIONS` entry.
+
 ## Patterns
 
 - Components use Tailwind utility classes exclusively (no CSS modules, no styled-components)
