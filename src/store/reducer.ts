@@ -6,11 +6,18 @@ import {
   type ClickUpAccount,
   type ClickUpTimeEntry,
 } from "../api/clickup";
-import type { Allocation, Employee, Holiday, Project, Task, TimeEntry } from "../api/types";
+import type { AllocationDay, Employee, Holiday, Project, Task, TimeEntry } from "../api/types";
 import { DEFAULT_DISPLAY_PREFS, type DisplayPrefs } from "./display-store";
 import type { FlexConfig } from "./flex-store";
 import { mergeUnsaved } from "./unsaved-store";
 import type { VacationConfig } from "./vacation-store";
+
+export interface AllocationRange {
+  start: string; // YYYY-MM-DD
+  endExclusive: string; // YYYY-MM-DD, the day after the last day
+}
+
+export type AllocationSource = "agileday" | "estimate";
 
 export interface TimerState {
   isRunning: boolean;
@@ -49,7 +56,16 @@ export interface AppState {
   /** Per-task display name, cached across project switches so the menu bar can show the task while paused. */
   taskNamesById: Record<string, string>;
   entries: TimeEntry[];
-  allocations: Allocation[];
+  /** Allocated time per day per opening, for `allocationRange`. */
+  allocationDays: AllocationDay[];
+  /** The dates `allocationDays` covers; null until the first fetch. */
+  allocationRange: AllocationRange | null;
+  /**
+   * "agileday" when the days come from AgileDay's allocation report,
+   * "estimate" when the report could not be read and they were worked out
+   * from the openings instead.
+   */
+  allocationSource: AllocationSource | null;
   allocationsFetchedAt: number | null;
   timer: TimerState;
   /** What the last stopped timer tracked, so tray Continue resumes it —
@@ -83,7 +99,9 @@ export const initialState: AppState = {
   projectBillableById: {},
   taskNamesById: {},
   entries: [],
-  allocations: [],
+  allocationDays: [],
+  allocationRange: null,
+  allocationSource: null,
   allocationsFetchedAt: null,
   timer: {
     isRunning: false,
@@ -121,7 +139,15 @@ export type AppAction =
   | { type: "RESTORE_UNSAVED"; payload: TimeEntry[] }
   /** Drop every entry, unsaved ones included (logout). */
   | { type: "CLEAR_ENTRIES" }
-  | { type: "SET_ALLOCATIONS"; payload: { allocations: Allocation[]; fetchedAt: number } }
+  | {
+      type: "SET_ALLOCATIONS";
+      payload: {
+        days: AllocationDay[];
+        range: AllocationRange;
+        source: AllocationSource;
+        fetchedAt: number;
+      };
+    }
   | { type: "CLEAR_ALLOCATIONS" }
   | { type: "ADD_ENTRY"; payload: TimeEntry }
   | { type: "UPDATE_ENTRY"; payload: { id: string; updates: Partial<TimeEntry> } }
@@ -189,11 +215,19 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     case "SET_ALLOCATIONS":
       return {
         ...state,
-        allocations: action.payload.allocations,
+        allocationDays: action.payload.days,
+        allocationRange: action.payload.range,
+        allocationSource: action.payload.source,
         allocationsFetchedAt: action.payload.fetchedAt,
       };
     case "CLEAR_ALLOCATIONS":
-      return { ...state, allocations: [], allocationsFetchedAt: null };
+      return {
+        ...state,
+        allocationDays: [],
+        allocationRange: null,
+        allocationSource: null,
+        allocationsFetchedAt: null,
+      };
     case "ADD_ENTRY":
       return { ...state, entries: [action.payload, ...state.entries] };
     case "UPDATE_ENTRY":

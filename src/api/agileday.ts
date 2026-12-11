@@ -10,6 +10,7 @@
 
 import { normalizeAllocationPeriods, type RawAllocationPeriod } from "../utils/allocation";
 import { addDays } from "../utils/date-range";
+import { allocationReportPath, toAllocationDays } from "./agileday-allocation-report";
 import {
   findMergeTarget,
   toEntryCreate,
@@ -24,7 +25,16 @@ import type { AuthState } from "./auth";
 import { createGlobalDefaultTaskLoader } from "./global-tasks";
 import { decodeJwtPayload, employeeIdFromPayload, employeeIdFromToken } from "./jwt";
 import type { ApiProvider, MyProjectInfo } from "./provider";
-import type { Allocation, Employee, Holiday, Project, ProjectType, Task, TimeEntry } from "./types";
+import type {
+  Allocation,
+  AllocationDay,
+  Employee,
+  Holiday,
+  Project,
+  ProjectType,
+  Task,
+  TimeEntry,
+} from "./types";
 
 export type { AgileDayConfig };
 
@@ -290,6 +300,16 @@ export function createAgileDayProvider(
         allocationMode: o.allocationMode,
         periods: normalizeAllocationPeriods(o.allocations, o.allocationMode, o.endDate),
       }));
+    },
+
+    async getAllocationDays(
+      employeeId: string,
+      startDate: string,
+      endDateExclusive: string
+    ): Promise<AllocationDay[]> {
+      const path = allocationReportPath(employeeId, startDate, endDateExclusive);
+      const rows = await apiFetch<unknown>(path);
+      return toAllocationDays(rows);
     },
 
     async getMyProjects(employeeId: string): Promise<MyProjectInfo[]> {

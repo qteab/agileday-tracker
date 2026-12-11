@@ -1,9 +1,18 @@
 import { useState, useEffect, useEffectEvent, useMemo, useRef } from "react";
 
-import type { Allocation } from "../api/types";
 import { useNow } from "../hooks/useNow";
 import { useApp, useApi } from "../store/context";
+import type { AllocationRange } from "../store/reducer";
+import {
+  allocatedByProject,
+  allocatedMinutesOn,
+  allocationFetchRange,
+  allocationRequestKey,
+  datesBetween,
+  isAllocationCacheFresh,
+} from "../utils/allocation-days";
 import { resolveEntryBillable } from "../utils/billable";
+import { loadAllocationDays } from "../utils/load-allocation-days";
 import { fmtDate } from "../utils/week";
 
 type Period = "week" | "month";
@@ -47,12 +56,6 @@ function getMonthRange(ref: Date): { start: string; end: string; label: string }
   };
 }
 
-function isWeekday(dateStr: string): boolean {
-  const d = new Date(dateStr + "T12:00:00");
-  const day = d.getDay();
-  return day !== 0 && day !== 6;
-}
-
 function getWeekDays(ref: Date): string[] {
   const day = ref.getDay();
   const monday = new Date(ref);
@@ -62,34 +65,6 @@ function getWeekDays(ref: Date): string[] {
     d.setDate(monday.getDate() + i);
     return fmtDate(d);
   });
-}
-
-/** Get the allocation percentage for a specific date from an allocation's periods */
-function getAllocPercentageOnDate(alloc: Allocation, dateStr: string): number {
-  // Openings with no allocation periods have null start/end dates
-  if (!alloc.startDate || !alloc.endDate) return 0;
-  if (dateStr < alloc.startDate || dateStr > alloc.endDate) return 0;
-  if (!isWeekday(dateStr)) return 0;
-
-  // Find the applicable period (last period with startDate <= dateStr)
-  let pct = 0;
-  for (const p of alloc.periods.sort((a, b) => a.startDate.localeCompare(b.startDate))) {
-    if (p.startDate <= dateStr) {
-      pct = p.percentage;
-    }
-  }
-  // Defensive: never let bad upstream data surface as "NaNh NaNm".
-  return Number.isFinite(pct) ? pct : 0;
-}
-
-/** Get allocated minutes for a date range across all allocations */
-function getAllocatedMinutesForDay(allocations: Allocation[], dateStr: string): number {
-  let total = 0;
-  for (const alloc of allocations) {
-    const pct = getAllocPercentageOnDate(alloc, dateStr);
-    total += Math.round((pct / 100) * WORKDAY_MINUTES);
-  }
-  return total;
 }
 
 function formatHours(minutes: number): string {
@@ -204,28 +179,60 @@ export function AllocationView() {
   const api = useApi();
   const [period, setPeriod] = useState<Period>("week");
   const [refreshing, setRefreshing] = useState(false);
-  const allocations = state.allocations;
+  const allocationDays = state.allocationDays;
   const fetchedAt = state.allocationsFetchedAt;
-  const inflightRef = useRef(false);
+  // Key of the fetch now running, so the same fetch is not started twice
+  const inflightKeyRef = useRef<string | null>(null);
+  // Key of the fetch whose answer may be stored; any newer fetch, logout or
+  // unmount replaces it, so a late answer for an old range or user is dropped
+  const latestKeyRef = useRef<string | null>(null);
+  const mountedRef = useRef(false);
+  const now = useNow();
+
+  // Covers both this week and this month; changes when the week or month does.
+  const fetchRange = allocationFetchRange(now);
+  const fetchStart = fetchRange.start;
+  const fetchEndExclusive = fetchRange.endExclusive;
 
   const fetchAllocations = async (force: boolean) => {
-    if (!state.employee || inflightRef.current) return;
-    if (!force && fetchedAt !== null && Date.now() - fetchedAt < ALLOCATION_CACHE_TTL_MS) {
+    const employee = state.employee;
+    if (!employee) {
+      latestKeyRef.current = null;
       return;
     }
-    inflightRef.current = true;
+
+    const range: AllocationRange = { start: fetchStart, endExclusive: fetchEndExclusive };
+    const requestKey = allocationRequestKey(employee.id, range);
+    if (inflightKeyRef.current === requestKey) return;
+
+    const isFresh = isAllocationCacheFresh(
+      state.allocationRange,
+      fetchedAt,
+      range,
+      Date.now(),
+      ALLOCATION_CACHE_TTL_MS
+    );
+    if (!force && isFresh) return;
+
+    inflightKeyRef.current = requestKey;
+    latestKeyRef.current = requestKey;
     try {
-      const data = await api.getAllocations(state.employee.id);
-      dispatch({ type: "SET_ALLOCATIONS", payload: { allocations: data, fetchedAt: Date.now() } });
+      const loaded = await loadAllocationDays(api, employee.id, range);
+      const isStillWanted = mountedRef.current && latestKeyRef.current === requestKey;
+      if (!isStillWanted) return;
+      dispatch({
+        type: "SET_ALLOCATIONS",
+        payload: { days: loaded.days, range, source: loaded.source, fetchedAt: Date.now() },
+      });
     } catch {
       // Network or auth failure — leave any prior cache in place
     } finally {
-      inflightRef.current = false;
+      if (inflightKeyRef.current === requestKey) inflightKeyRef.current = null;
     }
   };
 
   const refresh = async () => {
-    if (inflightRef.current) return;
+    if (inflightKeyRef.current !== null) return;
     setRefreshing(true);
     await fetchAllocations(true);
     setRefreshing(false);
@@ -236,10 +243,16 @@ export function AllocationView() {
   });
 
   useEffect(() => {
-    loadAllocations();
-  }, [state.employee, api]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  const now = useNow();
+  useEffect(() => {
+    loadAllocations();
+  }, [state.employee, api, fetchStart, fetchEndExclusive]);
+
   const range = period === "week" ? getWeekRange(now) : getMonthRange(now);
 
   // Build day-level data for the chart
@@ -250,7 +263,7 @@ export function AllocationView() {
         const d = new Date(dateStr + "T12:00:00");
         return {
           label: d.toLocaleDateString("en-US", { weekday: "short" }),
-          allocated: getAllocatedMinutesForDay(allocations, dateStr),
+          allocated: allocatedMinutesOn(allocationDays, [dateStr]),
           tracked: state.entries
             .filter((e) => e.date === dateStr)
             .reduce((s, e) => s + e.minutes, 0),
@@ -274,15 +287,19 @@ export function AllocationView() {
       }
       return weeks.map((w) => ({
         label: w.label,
-        allocated: w.dates.reduce((s, d) => s + getAllocatedMinutesForDay(allocations, d), 0),
+        allocated: allocatedMinutesOn(allocationDays, w.dates),
         tracked: state.entries
           .filter((e) => w.dates.includes(e.date))
           .reduce((s, e) => s + e.minutes, 0),
       }));
     }
-  }, [period, now, allocations, state.entries]);
+  }, [period, now, allocationDays, state.entries]);
 
-  const totalAllocated = barData.reduce((s, d) => s + d.allocated, 0);
+  // Summed over the period's days and rounded once, like the project rows
+  const totalAllocated = useMemo(() => {
+    const periodDates = datesBetween(range.start, range.end);
+    return allocatedMinutesOn(allocationDays, periodDates);
+  }, [allocationDays, range.start, range.end]);
   const totalTracked = barData.reduce((s, d) => s + d.tracked, 0);
 
   // Tracked-time breakdown for the current period (week/month)
@@ -346,56 +363,28 @@ export function AllocationView() {
   const nonBillablePct = classifiedMinutes > 0 ? (nonBillableMinutes / classifiedMinutes) * 100 : 0;
 
   // Per-project rows for the allocation list. Multiple openings on the same
-  // project (common for vacation) are merged into a single row by summing
-  // each opening's allocMinutes for the visible range.
+  // project (common for vacation) are merged into a single row. Only projects
+  // allocated in the visible range are listed; tracked time on unallocated
+  // projects is already covered by the "Tracked time" section.
   const projectRows = useMemo(() => {
-    type Row = {
-      projectId: string;
-      projectName: string;
-      allocMinutes: number;
-      tracked: number;
-    };
-
-    const days: string[] = [];
-    const start = new Date(range.start + "T12:00:00");
-    const end = new Date(range.end + "T12:00:00");
-    const cur = new Date(start);
-    while (cur <= end) {
-      days.push(fmtDate(cur));
-      cur.setDate(cur.getDate() + 1);
-    }
-
-    const byProject = new Map<string, Row>();
-    for (const alloc of allocations) {
-      const allocMinutes = days.reduce(
-        (s, d) => s + Math.round((getAllocPercentageOnDate(alloc, d) / 100) * WORKDAY_MINUTES),
-        0
-      );
-      const existing = byProject.get(alloc.projectId);
-      if (existing) {
-        existing.allocMinutes += allocMinutes;
-      } else {
-        byProject.set(alloc.projectId, {
-          projectId: alloc.projectId,
-          projectName: alloc.projectName,
-          allocMinutes,
-          tracked: 0,
-        });
-      }
-    }
-
-    for (const row of byProject.values()) {
-      row.tracked = state.entries
+    const allocated = allocatedByProject(allocationDays, range.start, range.end);
+    return allocated.map((row) => {
+      const tracked = state.entries
         .filter(
           (e) => e.projectId === row.projectId && e.date >= range.start && e.date <= range.end
         )
         .reduce((s, e) => s + e.minutes, 0);
-    }
-
-    // Only projects actually allocated in the visible range. Tracked time on
-    // unallocated projects is already covered by the "Tracked time" section.
-    return [...byProject.values()].filter((r) => r.allocMinutes > 0);
-  }, [allocations, state.entries, range.start, range.end]);
+      return {
+        projectId: row.projectId,
+        projectName: row.projectName,
+        allocMinutes: row.minutes,
+        tracked,
+      };
+    });
+  }, [allocationDays, state.entries, range.start, range.end]);
+  const periodName = period === "week" ? "this week" : "this month";
+  let emptyAllocationMessage = `No allocations ${periodName}`;
+  if (state.allocationRange === null) emptyAllocationMessage = "No allocation data available";
   const referenceMinutes = period === "week" ? WORKDAY_MINUTES : WEEK_CAPACITY_MINUTES;
   const referenceLabel = period === "week" ? "8h" : "40h";
   const maxMinutes = Math.max(
@@ -410,6 +399,14 @@ export function AllocationView() {
         <div className="flex items-center justify-between px-3 py-2">
           <span className="text-sm font-semibold text-text">{range.label}</span>
           <div className="flex items-center gap-1.5">
+            {state.allocationSource === "estimate" && (
+              <span
+                className="text-[10px] text-text-muted"
+                title="AgileDay's allocation report couldn't be read, so these hours are estimated from your openings."
+              >
+                Estimated
+              </span>
+            )}
             <button
               onClick={() => {
                 void refresh();
@@ -569,9 +566,7 @@ export function AllocationView() {
         <div className="overflow-hidden rounded-xl bg-bg-card shadow-sm">
           {projectRows.length === 0 && (
             <div className="px-4 py-6 text-center text-xs text-text-muted">
-              {allocations.length === 0
-                ? "No allocation data available"
-                : `No allocations ${period === "week" ? "this week" : "this month"}`}
+              {emptyAllocationMessage}
             </div>
           )}
           {projectRows.map((row, i, arr) => {

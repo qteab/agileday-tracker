@@ -1043,3 +1043,114 @@ describe("getAllocations", () => {
     expect(alloc.hours).toBe(0);
   });
 });
+
+describe("getAllocationDays", () => {
+  function reportRow(overrides: Record<string, unknown>) {
+    return {
+      date: "2026-12-01",
+      projectId: "proj-1",
+      projectName: "Project One",
+      openingId: "open-1",
+      allocatedMinutes: 183.552,
+      allocatedHours: 3.0592,
+      entryType: "Contracted",
+      openingHourlyPrice: 120,
+      employeeEmail: "someone@example.com",
+      standardCostRate: 55,
+      ...overrides,
+    };
+  }
+
+  it("reads the employee's own allocation report with an exclusive end date", async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse([]));
+
+    await provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01");
+
+    const [url] = fetchCall(0);
+    expect(url).toBe(
+      "https://qvik.agileday.io/api/v1/allocation_reporting/employee/id/emp-1?startDate=2026-12-01&endDate=2027-01-01"
+    );
+  });
+
+  it("keeps only the allowlisted fields of each row", async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse([reportRow({})]));
+
+    const days = await provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01");
+
+    expect(days).toEqual([
+      {
+        date: "2026-12-01",
+        projectId: "proj-1",
+        projectName: "Project One",
+        openingId: "open-1",
+        minutes: 183.552,
+      },
+    ]);
+  });
+
+  it("falls back to allocatedHours when allocatedMinutes is missing", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse([reportRow({ allocatedMinutes: null, allocatedHours: 2.5 })])
+    );
+
+    const [day] = await provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01");
+
+    assert(day);
+    expect(day.minutes).toBe(150);
+  });
+
+  it("drops rows without a usable date, project or minute count", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse([
+        reportRow({ date: null }),
+        reportRow({ date: "01/12/2026" }),
+        reportRow({ projectId: "" }),
+        reportRow({ allocatedMinutes: null, allocatedHours: null }),
+        reportRow({ allocatedMinutes: "lots", allocatedHours: undefined }),
+        reportRow({ date: "2026-12-02" }),
+      ])
+    );
+
+    const days = await provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01");
+
+    expect(days.map((d) => d.date)).toEqual(["2026-12-02"]);
+  });
+
+  it("returns an empty list when nothing is allocated in range", async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse([]));
+
+    const days = await provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01");
+
+    expect(days).toEqual([]);
+  });
+
+  it("throws on a refused request so the caller can fall back", async () => {
+    mockFetch.mockResolvedValueOnce(errorResponse(403, "Forbidden"));
+
+    await expect(provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01")).rejects.toThrow(
+      /403/
+    );
+  });
+
+  it("throws when the body is not a list so the caller can fall back", async () => {
+    mockFetch.mockResolvedValueOnce(jsonResponse({ data: [reportRow({})] }));
+
+    await expect(provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01")).rejects.toThrow(
+      /expected a list/
+    );
+  });
+
+  it("drops rows with zero or negative minutes", async () => {
+    mockFetch.mockResolvedValueOnce(
+      jsonResponse([
+        reportRow({ allocatedMinutes: 0 }),
+        reportRow({ allocatedMinutes: -60 }),
+        reportRow({ date: "2026-12-02", allocatedMinutes: 240 }),
+      ])
+    );
+
+    const days = await provider.getAllocationDays("emp-1", "2026-12-01", "2027-01-01");
+
+    expect(days.map((d) => d.date)).toEqual(["2026-12-02"]);
+  });
+});
