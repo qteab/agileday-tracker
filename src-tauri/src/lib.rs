@@ -668,7 +668,6 @@ pub fn run() {
 
             let tray = TrayIconBuilder::new()
                 .tooltip("QTE Time Tracker")
-                .icon_as_template(false)
                 .icon(icon_idle.clone())
                 .menu(&menu)
                 // We split the left-click target into two zones below, so we
