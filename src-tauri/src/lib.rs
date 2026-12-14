@@ -872,6 +872,20 @@ pub fn run() {
                 set_dock_visible(window.app_handle(), false);
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Opening the app again (Dock, Finder, Spotlight) shows the window,
+            // so it's reachable even when the menu bar icon is hidden.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                show_main_window(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
