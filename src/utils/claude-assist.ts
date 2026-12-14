@@ -6,6 +6,7 @@ import type { Project, TimeEntry } from "../api/types";
  * output schemas, result parsing, the schedule and the tool allowlist.
  */
 import { mergeDescriptions } from "./descriptions";
+import { isEntryLockedInList } from "./entry-lock";
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -269,7 +270,6 @@ export const ENTRIES_SCHEMA = {
 // Entry selection
 // ---------------------------------------------------------------------------
 
-const LOCKED = new Set(["SUBMITTED", "APPROVED"]);
 const NON_WORK = new Set(["ABSENCE", "IDLE"]);
 
 /**
@@ -280,12 +280,13 @@ export function selectEditableEntries(
   entries: TimeEntry[],
   projects: Project[],
   from: string,
-  to: string
+  to: string,
+  lock: { autoSubmit: boolean; now: Date }
 ): TimeEntry[] {
   const typeById = new Map(projects.map((p) => [p.id, p.projectType]));
   return entries.filter((e) => {
     if (e.date < from || e.date > to) return false;
-    if (LOCKED.has(e.status)) return false;
+    if (isEntryLockedInList(e, lock.autoSubmit, lock.now)) return false;
     if (e.id.startsWith("summary-")) return false;
     const type = e.projectType ?? typeById.get(e.projectId);
     return !(type && NON_WORK.has(type));

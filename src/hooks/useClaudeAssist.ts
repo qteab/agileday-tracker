@@ -36,6 +36,7 @@ import {
   type PromptEntry,
   type TimerSuggestion,
 } from "../utils/claude-assist";
+import { isEntryLockedInList } from "../utils/entry-lock";
 import { findRunningEntry } from "../utils/running-entry";
 import { fmtDate, getWeekStart } from "../utils/week";
 
@@ -396,7 +397,10 @@ export function useClaudeAssist(
       const to = fmtDate(today);
       const from = scope === "day" ? to : fmtDate(getWeekStart(today));
       const fresh = await api.getTimeEntries(s.employee.id, from, to);
-      const editable = selectEditableEntries(fresh, s.projects, from, to);
+      const editable = selectEditableEntries(fresh, s.projects, from, to, {
+        autoSubmit: s.displayPrefs.autoSubmit,
+        now: today,
+      });
       const projectIds = [...new Set(editable.map((e) => e.projectId))];
       const taskLists = await Promise.all(projectIds.map((id) => api.getTasks(id).catch(() => [])));
       const taskName = new Map(taskLists.flat().map((t) => [t.id, t.name]));
@@ -541,7 +545,7 @@ export function useClaudeAssist(
       let failed = 0;
       for (const change of changes) {
         const entry = byId.get(change.entryId);
-        if (!entry || entry.status === "SUBMITTED" || entry.status === "APPROVED") {
+        if (!entry || isEntryLockedInList(entry, s.displayPrefs.autoSubmit, new Date())) {
           failed++;
           continue;
         }

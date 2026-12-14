@@ -170,9 +170,21 @@ describe("selectEditableEntries", () => {
       entry({ id: "idle", projectType: "IDLE" }),
       entry({ id: "change", status: "CHANGE_REQUESTED" }),
     ];
+    const lock = { autoSubmit: false, now: new Date("2026-12-14T12:00:00") };
     expect(
-      selectEditableEntries(list, projects, "2026-12-14", "2026-12-20").map((e) => e.id)
+      selectEditableEntries(list, projects, "2026-12-14", "2026-12-20", lock).map((e) => e.id)
     ).toEqual(["ok", "change"]);
+  });
+
+  it("keeps this week's submitted entries when auto-submit is on", () => {
+    const list = [
+      entry({ id: "submitted", status: "SUBMITTED" }),
+      entry({ id: "approved", status: "APPROVED" }),
+    ];
+    const lock = { autoSubmit: true, now: new Date("2026-12-14T12:00:00") };
+    expect(
+      selectEditableEntries(list, projects, "2026-12-14", "2026-12-20", lock).map((e) => e.id)
+    ).toEqual(["submitted"]);
   });
 });
 
