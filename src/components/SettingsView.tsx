@@ -23,7 +23,6 @@ import {
 import { saveFlexConfig, type FlexConfig } from "../store/flex-store";
 import { saveVacationConfig, type VacationConfig } from "../store/vacation-store";
 import { formatFlexMinutes } from "../utils/flex";
-import { CLAUDE_HOOK_SETTINGS, CLAUDE_MCP_COMMAND, LOCAL_API_PORT } from "../utils/local-api";
 import { formatVacationDays } from "../utils/vacation";
 import { fmtDate } from "../utils/week";
 import { ClaudeAssistSettings } from "./ClaudeAssistSettings";
@@ -88,7 +87,7 @@ export function SettingsView({ onBack, initialPage = null }: SettingsViewProps) 
         {page === "menubar" && <MenuBarSettings />}
         {page === "list" && <ListSettings />}
         {page === "clickup" && <ClickUpSettings />}
-        {page === "integrations" && <IntegrationSettings />}
+        {page === "integrations" && <ClaudeSettings />}
       </div>
     </div>
   );
@@ -386,7 +385,7 @@ function SettingsMenu({
   onOpen: (page: SettingsPage) => void;
   onSignedOut: () => void;
 }) {
-  const { state, logout, localApi } = useApp();
+  const { state, logout } = useApp();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [version, setVersion] = useState<string | null>(null);
 
@@ -431,7 +430,6 @@ function SettingsMenu({
               <ClaudeIcon className="h-5 w-5" />
             </span>
           }
-          status={localApi.enabled ? "Local API on" : undefined}
           onClick={open("integrations")}
         />
       </MenuSection>
@@ -1207,112 +1205,10 @@ function ClickUpSettings() {
   );
 }
 
-function IntegrationSettings() {
-  const { localApi } = useApp();
-  const [busy, setBusy] = useState(false);
-
-  async function toggle() {
-    setBusy(true);
-    try {
-      await localApi.setEnabled(!localApi.enabled);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function ClaudeSettings() {
   return (
     <div className="space-y-4 px-4 py-4">
       <ClaudeAssistSettings />
-
-      <div className="space-y-3 rounded-xl border border-border bg-bg-card p-4">
-        <div className="flex items-start gap-3">
-          <div className="flex-1">
-            <div className="text-sm font-medium text-text">Local API for Claude Code</div>
-            <p className="mt-1 text-xs text-text-muted">
-              Lets Claude Code (and other tools on this Mac) see your running timer and write its
-              description based on what you&apos;re working on. Only reachable from this computer,
-              on port {LOCAL_API_PORT}.
-            </p>
-          </div>
-          <button
-            role="switch"
-            aria-checked={localApi.enabled}
-            onClick={() => {
-              void toggle();
-            }}
-            disabled={busy}
-            className={`relative h-6 w-10 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
-              localApi.enabled ? "bg-primary" : "bg-border"
-            }`}
-          >
-            <span
-              className={`absolute top-1 left-1 h-4 w-4 rounded-full bg-white shadow transition-transform ${
-                localApi.enabled ? "translate-x-4" : ""
-              }`}
-            />
-          </button>
-        </div>
-        {localApi.error && <p className="text-xs text-danger">{localApi.error}</p>}
-      </div>
-
-      {localApi.enabled && (
-        <div className="space-y-3 rounded-xl border border-border bg-bg-card p-4">
-          <div className="text-sm font-medium text-text">Set up Claude Code</div>
-          <SetupStep
-            title="1. Give Claude the timer tools (run once in a terminal)"
-            code={CLAUDE_MCP_COMMAND}
-          />
-          <SetupStep
-            title="2. Optional: remind Claude about the timer, at most every 30 min per session (add to ~/.claude/settings.json)"
-            code={CLAUDE_HOOK_SETTINGS}
-          />
-          <p className="text-xs text-text-muted">
-            To write the description from this customer&apos;s meetings and Linear/ClickUp tasks,
-            run <code className="text-[10px]">/mcp__qte-time-tracker__describe_timer</code> in
-            Claude Code.
-          </p>
-          <p className="text-[10px] text-text-muted">
-            Claude only describes work for the timer&apos;s customer, and can only change the
-            description of a running timer — never its project, task or time. The description is
-            saved to AgileDay when you stop the timer, as usual.
-          </p>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function SetupStep({ title, code }: { title: string; code: string }) {
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => {
-        setCopied(false);
-      }, 2000);
-    } catch {
-      // Clipboard unavailable — the text is selectable
-    }
-  }
-
-  return (
-    <div>
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-xs text-text-muted">{title}</span>
-        <button
-          onClick={() => {
-            void copy();
-          }}
-          className="shrink-0 text-[10px] font-medium text-primary hover:text-primary-dark"
-        >
-          {copied ? "Copied!" : "Copy"}
-        </button>
-      </div>
-      <pre className="overflow-x-auto rounded-lg border border-border bg-bg p-2 text-[10px] leading-snug whitespace-pre select-text">
-        {code}
-      </pre>
     </div>
   );
 }

@@ -131,7 +131,6 @@ export function isReadOnlyTool(name: string): boolean {
 // Prompts
 // ---------------------------------------------------------------------------
 
-/** Kept in line with DESCRIPTION_GUIDELINES in `local_api.rs`. */
 export const INVOICE_RULES = [
   "Descriptions are invoice text the customer reads: short (a few words up to one sentence per item), outcome-focused and customer-readable.",
   "No file names, internal jargon, ticket chatter, secrets or personal data. A ticket ID is fine when the customer uses it.",

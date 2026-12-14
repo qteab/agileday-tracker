@@ -187,12 +187,6 @@ export function useClaudeAssist(
       });
   }, []);
 
-  useEffect(() => {
-    invoke("set_claude_instructions", { instructions: settings.customInstructions }).catch(
-      () => {}
-    );
-  }, [settings.customInstructions]);
-
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 

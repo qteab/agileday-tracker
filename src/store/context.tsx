@@ -37,7 +37,6 @@ import {
 import type { ApiProvider, MyProjectInfo } from "../api/provider";
 import type { Project, TimeEntry } from "../api/types";
 import { useClaudeAssist, type ClaudeAssistControls } from "../hooks/useClaudeAssist";
-import { useLocalApi, type LocalApiControls } from "../hooks/useLocalApi";
 import { addDays } from "../utils/date-range";
 import { applyTheme, watchSystemTheme } from "../utils/theme";
 import { loadDisplayPrefs } from "./display-store";
@@ -57,7 +56,6 @@ interface AppContextValue {
   isAuthLoading: boolean;
   logout: () => Promise<void>;
   onLogin: (auth: AuthState) => void;
-  localApi: LocalApiControls;
   claude: ClaudeAssistControls;
   /** Re-run the full data load (entries, flex entries, holidays). */
   resync: () => void;
@@ -77,7 +75,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [timerLoaded, setTimerLoaded] = useState(false);
   const [unsavedLoaded, setUnsavedLoaded] = useState(false);
   const authStateRef = useRef<AuthState | null>(null);
-  const localApi = useLocalApi(state, dispatch, api);
   // Read by the provider on every write, so toggling the setting takes effect
   // without rebuilding the client (which would re-trigger the data reload).
   const autoSubmitRef = useRef(state.displayPrefs.autoSubmit);
@@ -172,7 +169,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         isAuthLoading,
         logout,
         onLogin,
-        localApi,
         claude,
         resync,
         clickupClient,
