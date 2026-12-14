@@ -110,6 +110,12 @@ describe("buildTimerPrompt", () => {
     expect(p).toContain("last checked at 10:00; only look for what happened after that");
   });
 
+  it("asks for brief items that keep the ticket ID", () => {
+    const p = buildTimerPrompt(timerInput, "");
+    expect(p).toContain("at most 8 words after the ticket ID");
+    expect(p).toContain("Start with the ticket ID");
+  });
+
   it("falls back to the project when the customer is unknown", () => {
     expect(buildTimerPrompt({ ...timerInput, customerName: null }, "")).toContain(
       'customer "project DHL - PIL"'
@@ -150,6 +156,12 @@ describe("buildEntriesPrompt", () => {
     expect(p).toContain("Use ticket IDs");
     expect(p).toContain("one entry per customer per day");
     expect(p).toContain("Only add. Never repeat, reword or replace");
+  });
+
+  it("asks for brief items that keep the ticket ID", () => {
+    const p = buildEntriesPrompt(entries, "this week", "");
+    expect(p).toContain("at most 8 words after the ticket ID");
+    expect(p).toContain("Start with the ticket ID");
   });
 });
 

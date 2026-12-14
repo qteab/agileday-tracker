@@ -132,12 +132,15 @@ export function isReadOnlyTool(name: string): boolean {
 // ---------------------------------------------------------------------------
 
 export const INVOICE_RULES = [
-  "Descriptions are invoice text the customer reads: short (a few words up to one sentence per item), outcome-focused and customer-readable.",
+  "Descriptions are invoice text the customer reads: brief, outcome-focused and customer-readable.",
   "No file names, internal jargon, ticket chatter, secrets or personal data. A ticket ID is fine when the customer uses it.",
   "Write in the same language as the existing description (English if there is none).",
   "Only use what clearly belongs to that customer. When unsure, leave it out. Skip internal work and other customers.",
   "Only read from your tools. Never create, change or comment on anything.",
 ].join("\n- ");
+
+const ITEM_RULE =
+  'Each item is a brief phrase, at most 8 words after the ticket ID, not a sentence. Start with the ticket ID when it comes from a ticket. Keep the gist, drop detail (e.g. "Weekly sync with product team", "LIN-123 checkout keeps inactive dates").';
 
 function instructionsBlock(customInstructions: string): string {
   const text = customInstructions.trim();
@@ -179,7 +182,7 @@ Be quick: a few targeted searches, not a full review.
 Rules:
 - ${INVOICE_RULES}
 - Only add. Never repeat, reword or replace what the description already says; I keep that as it is.
-- Each item is a short phrase (e.g. "Weekly sync with product team", "LIN-123 checkout fix"). At most 3.
+- ${ITEM_RULE} At most 3.
 - If the description already covers the work, or you found nothing for ${customer}, answer with no items.${instructionsBlock(customInstructions)}
 
 Answer with: add (the new items, without leading dashes; empty if nothing new) and sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123").`;
@@ -237,7 +240,7 @@ Search once for the whole range (${range}) per source, then match results to ent
 Rules:
 - ${INVOICE_RULES}
 - Only add. Never repeat, reword or replace what an entry already says; I keep that as it is.
-- Each item is a short phrase (e.g. "Weekly sync with product team", "LIN-123 checkout fix"). At most 5 per entry.
+- ${ITEM_RULE} At most 5 per entry.
 - In the rare case a customer has more than one entry on a day, put each item on the entry it fits best, once.
 - Leave entries alone when you find nothing for them; don't invent work to fill the hours.${instructionsBlock(customInstructions)}
 
