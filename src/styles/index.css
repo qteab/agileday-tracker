@@ -1,17 +1,116 @@
+@import url("https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600;700&display=swap");
 @import "tailwindcss";
+@import "@fontsource-variable/manrope";
 
 @theme {
-  --color-primary: #7a59fc;
-  --color-primary-dark: #5519d5;
-  --color-primary-light: #aea7ff;
+  --color-primary: #5519d5;
+  --color-primary-dark: #4512b0;
+  --color-primary-light: #896cfc;
   --color-bg: #f0edeb;
   --color-bg-card: #ffffff;
-  --color-bg-dark: #170e23;
-  --color-text: #241143;
-  --color-text-muted: #5f5273;
-  --color-border: #e5e0de;
-  --color-divider: #eeebe9;
-  --color-danger: #e5484d;
+  --color-bg-dark: #0b0415;
+  --color-text: #0b0415;
+  --color-text-muted: #4a4353;
+  --color-text-subtle: #7c7585;
+  --color-border: #e5dcdc;
+  --color-divider: #e5dcdc;
+  --color-danger: #f0454b;
+  --color-accent-green: #1f8a5b;
+  --color-billable-off: #c9bfbf;
+  --color-tab-track: #e5e0de;
+  --color-bg-edit: #faf6ff;
+  /* What `text-primary` renders as. Split from --color-primary so a brand can
+     keep its primary for fills only (Qvik: "never use Blue text"). */
+  --text-color-primary: var(--color-primary);
+  --font-brand: "Source Sans 3";
+}
+
+/*
+ * Dark theme: the `dark` class on <html> is toggled by utils/theme.ts. Because
+ * components reference these as CSS variables (bg-bg, text-text, …), overriding
+ * the values here is enough to flip the whole UI.
+ */
+:root.dark {
+  --color-primary: #896cfc;
+  --color-primary-dark: #a08aff;
+  --color-primary-light: #3a3a42;
+  --color-bg: #1c1c1f;
+  --color-bg-card: #26262a;
+  --color-bg-dark: #f3e8e8;
+  --color-text: #f4f4f6;
+  --color-text-muted: #b8b8be;
+  --color-text-subtle: #8a8a92;
+  --color-border: #36363a;
+  --color-divider: #2a2a2e;
+  --color-danger: #ff6b6f;
+  --color-accent-green: #2aad72;
+  --color-billable-off: #555;
+  --color-tab-track: #36363a;
+  --color-bg-edit: #322a44;
+}
+
+/*
+ * Brand themes: `data-brand` on <html> is set by utils/theme.ts. "qte" is the
+ * default above; "qvik" follows the Qvik brand 2026 guidelines — Light/White
+ * surfaces, black text, Blue for primary actions only, Orange as the accent,
+ * Maroon for dark surfaces. Manrope is the brand's documented fallback for
+ * OT Rima.
+ */
+:root[data-brand="qvik"] {
+  --color-primary: #311fff;
+  --color-primary-dark: #2415cc;
+  --color-primary-light: #ed7b35;
+  --color-bg: #efefe5;
+  --color-bg-card: #ffffff;
+  --color-bg-dark: #2a031b;
+  --color-text: #000000;
+  --color-text-muted: #45453f;
+  --color-text-subtle: #76766c;
+  --color-border: #dcdcd0;
+  --color-divider: #dcdcd0;
+  --color-billable-off: #c8c8bc;
+  --color-tab-track: #e2e2d6;
+  --color-bg-edit: #fdf1e7;
+  --text-color-primary: var(--color-text);
+  --font-brand: "Manrope Variable";
+  /* The brand sets type in Light and Regular only (Regular maps to Manrope
+     Regular/Medium), so the heavier utilities all land on Medium. */
+  --font-weight-medium: 500;
+  --font-weight-semibold: 500;
+  --font-weight-bold: 500;
+}
+
+/* Qvik type rules. Unlayered, so they win over Tailwind's utilities. */
+/* Headline-size text is Light. */
+:root[data-brand="qvik"] .text-3xl {
+  font-weight: 300;
+}
+/* Eyebrow and button labels: uppercase with 5% letter spacing. */
+:root[data-brand="qvik"] .uppercase {
+  letter-spacing: 0.05em;
+}
+/* Links are text-coloured, so they are always underlined (in QTE they are
+   purple and underline on hover). */
+:root[data-brand="qvik"] a,
+:root[data-brand="qvik"] .hover\:underline {
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+}
+
+:root[data-brand="qvik"].dark {
+  /* Black surfaces with white text (a brand pairing); Maroon only as a small
+     accent, since a full maroon background was hard to read. */
+  --color-bg: #000000;
+  --color-bg-card: #181816;
+  --color-bg-dark: #efefe5;
+  --color-text: #ffffff;
+  --color-text-muted: #bdbdb4;
+  --color-text-subtle: #8c8c84;
+  --color-border: #34342f;
+  --color-divider: #262623;
+  --color-billable-off: #55554e;
+  --color-tab-track: #2a2a27;
+  --color-bg-edit: #2a031b;
 
   --animate-fade-in: fade-in 150ms ease-out;
   --animate-pop-in: pop-in 180ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
@@ -61,7 +160,9 @@ body {
   padding: 0;
   background-color: var(--color-bg);
   color: var(--color-text);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family:
+    var(--font-brand), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
@@ -82,4 +183,9 @@ textarea {
 ::-webkit-scrollbar-thumb {
   background: var(--color-primary-light);
   border-radius: 3px;
+}
+
+.desc-editable:empty::before {
+  content: attr(data-placeholder);
+  color: var(--color-text-subtle);
 }

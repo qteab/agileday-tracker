@@ -1,4 +1,5 @@
 import { load } from "@tauri-apps/plugin-store";
+
 import { DEFAULT_ASSIST_SETTINGS, type ClaudeAssistSettings } from "../utils/claude-assist";
 
 const STORE_FILE = "claude-assist.json";

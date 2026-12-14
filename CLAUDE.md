@@ -8,15 +8,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm run dev              # Start Vite dev server (port 1420)
 npm run tauri dev        # Start full Tauri app in dev mode (Rust + Vite)
 npm run check            # Run all checks: typecheck → lint → format:check → test
-npm run test             # Vitest (57 tests, single run)
+npm run test             # Vitest (single run)
 npm run test:watch       # Vitest watch mode
-npm run lint             # ESLint (src/ only)
+npm run lint             # oxlint, type-aware strict (src/ only)
 npm run typecheck        # tsc --noEmit
-npm run format           # Prettier write
-npm run format:check     # Prettier check (CI uses this)
+npm run format           # oxfmt write (sorts imports + Tailwind classes)
+npm run format:check     # oxfmt check (CI uses this)
 ```
 
 Building the app:
+
 ```bash
 source "$HOME/.cargo/env"    # Rust must be in PATH
 npx tauri build --bundles app   # Build .app only (faster)
@@ -51,24 +52,39 @@ macOS menu bar time tracker that syncs to AgileDay. Tauri v2 (Rust) shell + Reac
 
 `src/store/reducer.ts` — `AppState` holds: employee, projects, myProjectIds (allocated projects), tasks, entries (last 30 days), timer (running state + timestamps), loading, error. The timer uses timestamp-based elapsed calculation (no drift).
 
+### ClickUp (optional)
+
+`src/api/clickup.ts` + `src/components/ClickUp.tsx`. Users connect one or more ClickUp accounts (Settings → ClickUp), each with its own personal API token; no OAuth since there is no backend to hold a client secret. Time entries and tasks carry their workspace (`teamId`), and the client picks the token of the account that workspace belongs to. Tracking a ClickUp task still writes to the day's single AgileDay entry for the chosen project+task — the task appears as one `- CU-<id> <name>` comment line and its minutes are added to the total. Each session is also logged as a ClickUp time entry (start + duration). The list renders each `CU-` line as its own card, with minutes taken from ClickUp time entries; the project card shows the remainder. Which ClickUp entries are already counted in AgileDay is kept locally in `clickup.json` (`sync.synced`, plus `sync.since[teamId]` = start of the day each workspace was connected). Unsynced ClickUp time on a task already linked that day is added automatically; other unsynced time and timers running in ClickUp are offered in `ClickUpBanner`.
+
+### Telemetry (PostHog)
+
+`src/posthog.ts` — product events, unhandled JS errors and AgileDay API error logs, EU host. Only active in builds that get `VITE_POSTHOG_KEY`/`VITE_POSTHOG_HOST` (release CI reads repo variables `POSTHOG_KEY`/`POSTHOG_HOST`); never in tests, and in dev only with `VITE_POSTHOG_ENABLE_IN_DEV=true`. Anonymous: no `identify()`, no person profiles, no GeoIP, exception messages scrubbed (`src/utils/telemetry-scrub.ts`). Explicit events only — no autocapture, no session replay, no remote scripts. Never put employee ID, email, name, entry descriptions, project or customer names in events. See `.claude/docs/architecture.md` → Telemetry.
+
 ## API endpoints used
 
 AgileDay requires `Origin: https://qvik.agileday.io` header on all requests (Tauri HTTP plugin with `unsafe-headers` feature).
 
-- Reading entries: `/v1/time_entry/employee/id/{id}/updated` (returns all statuses with descriptions)
-- Fallback: `/v1/timesheets/{id}/summary` (all statuses, no descriptions)
+- Reading entries: `/v1/time_entry/employee/id/{id}?startDate=&endDate=` — filtered by work date, all statuses, with descriptions. `endDate` is **exclusive**, so callers pass `endDate + 1 day`.
+- Fallback (only if the primary read fails): `/v1/time_entry/employee/id/{id}/updated` with a 400-day `updatedAfter` lookback. This param filters by last-update time, not work date — never use it as a date range.
+- Top-up: `/v1/timesheets/{id}/summary` (all statuses, no descriptions), fetched for **every** month the window touches.
 - Creating: `POST /v1/time_entry/employee/id/{id}` — checks for existing entry first (same project+date+description), PATCHes if found, creates if not. Multiple duplicates are consolidated (create new total, delete old).
+- Submitting: `POST /v1/timesheets/by-employee/month/{month}` (employee filter) to find the timecard for week+month, then `POST /v1/time_entry/employee/id/{id}/time_card/id/{timeCardId}` with `{status: "SUBMITTED"}`. AgileDay keeps one timecard per week **per month**, so a week crossing a month boundary is two timesheets (`getTimesheetPeriod` in `src/utils/week.ts`).
 - Projects: `GET /v1/project?projectStage=ACTIVE`
 - Allocated projects: `GET /v2/opening` with employee filter
+- Allocated hours (Allocation tab): `GET /v1/allocation_reporting/employee/id/{id}?startDate=&endDate=` — AgileDay's per-day numbers, `endDate` exclusive, up to a day behind. Falls back to an estimate from `/v2/opening` if it fails.
 - Tasks: `GET /v1/project/id/{id}/task`
 
 ## Testing
 
-Tests live in `src/api/__tests__/`. Two test suites:
-- `mock-provider.test.ts` — 32 tests for the ApiProvider contract via mock implementation
-- `agileday-provider.test.ts` — 25 tests for the AgileDay client (mocked fetch, JWT decode, auth flow)
+Tests live mostly in `src/api/__tests__/` (plus `src/utils/__tests__/` and `src/store/__tests__/`):
 
-Total: 57 tests. Run a single file: `npx vitest run src/api/__tests__/mock-provider.test.ts`
+- `mock-provider.test.ts` — 45 tests for the ApiProvider contract via mock implementation
+- `agileday-provider.test.ts` — 61 tests for the AgileDay client (mocked fetch, JWT decode, auth flow, global default tasks, allocation report)
+- `entry-sync.test.ts` — 15 tests for the create/update/delete/read sync journey
+- `global-tasks.test.ts` — 13 tests for tenant global-default discovery via `/v2/task`
+- Plus flex, vacation, rounding, holidays, date-range, week, description, task-picker, inactivity and allocation suites
+
+Total: 487 tests. Run a single file: `npx vitest run src/api/__tests__/mock-provider.test.ts`
 
 ## CI/CD
 
@@ -80,10 +96,11 @@ Secrets: `TAURI_SIGNING_PRIVATE_KEY` (Tauri-generated key for update signing).
 ## Key decisions
 
 - **Both project and task are required** before starting timer. Description is optional.
+- **Auto-submit is opt-in** (`displayPrefs.autoSubmit`, Settings → Tracking). When on, every AgileDay write is bracketed by timecard status changes — the affected week is set back to SAVED, the normal write runs untouched, then the week is submitted again — so entry consolidation is unchanged and no duplicates appear. Submitted entries stay editable in the app while it is on (`isEntryLocked`); APPROVED always locks. Status changes are best-effort and never fail a time entry write.
 - **Entry consolidation on AgileDay** — same description + project + date = one entry. Timer stop checks for existing entry, PATCHes if 1 match, consolidates if multiple matches (create + delete old).
 - **Individual sessions in app UI** — each timer stop adds a visible session locally, grouped by description. AgileDay gets the aggregated total.
 - **Saving to AgileDay is immediate** — stop timer → POST/PATCH. Failed saves marked `syncStatus: "unsaved"`.
-- **Submitted entries are locked** — can't edit in the app, only via AgileDay web. Play button still works (starts new today entry).
+- **Submitted entries are locked** — can't edit in the app, only via AgileDay web. Play button still works (starts new today entry). Auto-submit is the exception: while it is on, SUBMITTED stays editable (APPROVED never does).
 - **Projects filtered by allocation** — default shows only projects user is allocated to. Search bar searches all active projects.
 - **Continue button always starts as today** — date changes only via AgileDay.
 - **Claude assistant only adds** — it appends lines to descriptions (never rewrites), and the user edits/approves every line before it's saved.
@@ -99,7 +116,7 @@ Comprehensive specs for AI agents and contributors in `.claude/docs/`:
 
 - [Architecture](.claude/docs/architecture.md) — Three-layer design (Tauri shell, React frontend, API abstraction), state management, data flow, timer logic, entry consolidation
 - [API & Auth](.claude/docs/api-and-auth.md) — AgileDay REST endpoints, OAuth 2.1 PKCE flow, token management, ApiProvider interface
-- [UI Components](.claude/docs/ui-components.md) — All 18 components, layout structure, hooks, styling (Tailwind theme)
-- [Conventions](.claude/docs/conventions.md) — TypeScript strict mode, Prettier/ESLint config, React patterns, naming, file organization
-- [Testing](.claude/docs/testing.md) — Vitest setup, 57 tests, test patterns, coverage scope
+- [UI Components](.claude/docs/ui-components.md) — All components, layout structure, hooks, styling (Tailwind theme)
+- [Conventions](.claude/docs/conventions.md) — TypeScript strict mode, oxfmt/oxlint config, React patterns, naming, file organization
+- [Testing](.claude/docs/testing.md) — Vitest setup, 487 tests, test patterns, coverage scope
 - [Domain Glossary](.claude/docs/domain.md) — AgileDay concepts, entry status lifecycle, app-specific terms

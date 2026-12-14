@@ -4,7 +4,7 @@ A lightweight macOS menu bar app for tracking time against AgileDay projects. Bu
 
 ## Install
 
-1. Download the latest `.dmg` file from [Releases](https://github.com/Kaijonsson/agileday-tracker/releases)
+1. Download the latest `.dmg` file from [Releases](https://github.com/qteab/agileday-tracker/releases)
 2. Open the `.dmg` and drag **QTE Time Tracker** into your **Applications** folder
 3. **Before opening for the first time**, you need to allow the app since it's not signed with an Apple certificate. Choose one:
    - **Option A (easiest):** Open **Terminal** and paste:
@@ -100,7 +100,7 @@ Click the **gear icon** (top-right corner) or use the tray menu → **Settings**
 
 The app can use [Claude Code](https://claude.com/claude-code) to fill in descriptions from each customer's **meetings** (Granola, Google Calendar) and **Linear/ClickUp tasks**. You need Claude Code installed and signed in with your claude.ai account, with those connectors connected. Claude only reads from them, only uses what belongs to the entry's customer, and only **adds** lines — it never rewrites what's there. You can edit every line before anything is saved.
 
-**Claude assistant** (Settings → Integrations):
+**Claude assistant** (Settings → Claude):
 
 - **Today / this week:** click the ✦ icon in the title bar, pick **Today** or **This week**, and **Find what's missing**. You get one card per entry (usually one per customer per day): the existing lines, then Claude's new lines as editable fields. Fix the wording, press **Enter** for another line, **Backspace** on an empty line to remove it, untick entries you don't want, then **Add** (⌘↵). Only the new lines are appended in AgileDay. It runs in the background — close the window and the ✦ icon spins while Claude works and gets a dot when the results are ready. **Cancel** stops a run. Submitted entries and absences are skipped.
 - **Timer suggestions:** turn on **Suggest additions for the timer** and Claude checks every 15/30/60 minutes while a timer runs, then shows what to add under the timer as an editable line: **Enter** adds it to the description, **Esc** dismisses. It waits longer after checks that found nothing new, and doesn't run again while a suggestion is waiting. Click **Suggest** next to the task to check right away.
@@ -110,7 +110,7 @@ The app can use [Claude Code](https://claude.com/claude-code) to fill in descrip
 
 **Inside Claude Code** — the app can also let Claude Code see your running timer and keep its description in line with what you're working on:
 
-1. Open **Settings → Integrations** and turn on **Local API for Claude Code**
+1. Open **Settings → Claude** and turn on **Local API for Claude Code**
 2. Give Claude the timer tools (once, in a terminal):
    ```
    claude mcp add --transport http --scope user qte-time-tracker http://127.0.0.1:19848/mcp
@@ -171,7 +171,7 @@ The app stays in your menu bar even when the window is closed. Click the teddy b
 Prerequisites: [Node.js](https://nodejs.org/) 22+, [Rust](https://rustup.rs/), Xcode CLI tools.
 
 ```bash
-git clone https://github.com/Kaijonsson/agileday-tracker.git
+git clone https://github.com/qteab/agileday-tracker.git
 cd agileday-tracker
 npm install
 npm run tauri dev    # Run the app in dev mode
@@ -210,8 +210,8 @@ This is the same check CI runs on every push. PRs that fail checks won't be merg
 | `npm run dev`       | Vite dev server (port 1420) |
 | `npm run tauri dev` | Full app in dev mode        |
 | `npm run test`      | Run all tests (131 tests)   |
-| `npm run lint`      | ESLint                      |
-| `npm run format`    | Prettier (auto-fix)         |
+| `npm run lint`      | oxlint (type-aware)         |
+| `npm run format`    | oxfmt (auto-fix)            |
 | `npm run check`     | All of the above            |
 
 ### Documentation for AI assistance

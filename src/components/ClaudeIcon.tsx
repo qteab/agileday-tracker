@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useNow } from "../hooks/useNow";
 
 /** Sparkle icon used for Claude assistant actions. */
 export function ClaudeIcon({ className = "w-4 h-4" }: { className?: string }) {
@@ -33,15 +33,9 @@ export function CheckIcon({ className = "w-4 h-4" }: { className?: string }) {
 
 /** Seconds since `since` as "m:ss", ticking every second; empty when `since` is null. */
 export function useElapsedLabel(since: number | null): string {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    if (since === null) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [since]);
+  const now = useNow(1000);
   if (since === null) return "";
-  const secs = Math.max(0, Math.floor((now - since) / 1000));
+  const secs = Math.max(0, Math.floor((now.getTime() - since) / 1000));
   return `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
 }
 
@@ -54,7 +48,7 @@ export function SourceChips({ sources }: { sources: string[] }) {
         <span
           key={s}
           title={s}
-          className="max-w-[14rem] truncate px-1.5 py-0.5 rounded-md bg-bg text-[10px] text-text-muted"
+          className="max-w-[14rem] truncate rounded-md bg-bg px-1.5 py-0.5 text-[10px] text-text-muted"
         >
           {s}
         </span>

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+
 import type { ApiProvider } from "../api/provider";
 import type { TimeEntry } from "../api/types";
-import type { AppAction, AppState } from "../store/reducer";
 import { loadAssistSettings, saveAssistSettings } from "../store/claude-assist-store";
+import type { AppAction, AppState } from "../store/reducer";
+import { saveEntryDescription } from "../store/save-entry-description";
 import {
   DEFAULT_ASSIST_SETTINGS,
   ENTRIES_BUDGET_USD,
@@ -12,7 +14,6 @@ import {
   TIMER_BUDGET_USD,
   TIMER_SCHEMA,
   allowedTools,
-  appendToDescription,
   applyAdditions,
   descriptionItems,
   draftsFromSuggestions,
@@ -26,6 +27,7 @@ import {
   parseRunOutput,
   parseTimerResult,
   selectEditableEntries,
+  timerAdditionLines,
   type ClaudeAssistSettings,
   type Drafts,
   type EntryDraft,
@@ -34,6 +36,7 @@ import {
   type PromptEntry,
   type TimerSuggestion,
 } from "../utils/claude-assist";
+import { findRunningEntry } from "../utils/running-entry";
 import { fmtDate, getWeekStart } from "../utils/week";
 
 export type InstallStatus =
@@ -276,7 +279,7 @@ export function useClaudeAssist(
         customerName: project?.customerName ?? null,
         projectName: project?.name ?? null,
         taskName: task?.name ?? null,
-        description: timer.description,
+        description: findRunningEntry(timer, s.entries)?.description ?? "",
         startTime,
         startTimeLocal: formatLocalTime(new Date(startTime)),
         nowLocal: formatLocalDateTime(new Date()),
@@ -290,12 +293,16 @@ export function useClaudeAssist(
     let found = false;
     try {
       const out = await runClaude("timer", prompt, TIMER_SCHEMA, TIMER_BUDGET_USD);
-      if (cancelledRef.current) throw new Error(CANCELLED);
-      const current = stateRef.current.timer;
+      if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
+      const latest = stateRef.current;
+      const current = latest.timer;
       const stillSameTimer = current.isRunning && current.startTime === startTime;
       const suggestion =
         !out.isError && stillSameTimer
-          ? parseTimerResult(out.structured, current.description)
+          ? parseTimerResult(
+              out.structured,
+              findRunningEntry(current, latest.entries)?.description ?? ""
+            )
           : null;
       found = suggestion !== null;
       if (suggestion) setTimerSuggestion(suggestion);
@@ -312,7 +319,7 @@ export function useClaudeAssist(
             : "Nothing new to add",
       });
     } catch (err) {
-      const cancelled = cancelledRef.current || errorMessage(err) === CANCELLED;
+      const cancelled = wasCancelled(cancelledRef) || errorMessage(err) === CANCELLED;
       // A cancelled run isn't "empty": keep the backoff where it was
       found = cancelled;
       setLastRun({
@@ -335,18 +342,20 @@ export function useClaudeAssist(
 
   const acceptTimerSuggestion = useCallback(
     (addition: string) => {
-      const { timer } = stateRef.current;
-      if (!timer.isRunning) return;
-      const description = appendToDescription(timer.description, addition);
-      if (description !== timer.description) {
-        dispatch({ type: "SET_TIMER", payload: { description } });
+      const s = stateRef.current;
+      const entry = findRunningEntry(s.timer, s.entries);
+      if (entry && api && s.employee) {
+        const description = applyAdditions(entry.description, timerAdditionLines(addition));
+        void saveEntryDescription(api, dispatch, s.employee.id, entry, description);
       }
       setTimerSuggestion(null);
     },
-    [dispatch]
+    [api, dispatch]
   );
 
-  const dismissTimerSuggestion = useCallback(() => setTimerSuggestion(null), []);
+  const dismissTimerSuggestion = useCallback(() => {
+    setTimerSuggestion(null);
+  }, []);
 
   // Scheduler: check every 30 s whether an automatic run is due.
   const nextRun =
@@ -361,8 +370,12 @@ export function useClaudeAssist(
 
   useEffect(() => {
     if (nextRun === null) return;
-    const id = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(id);
+    const id = setInterval(() => {
+      setNow(Date.now());
+    }, 30_000);
+    return () => {
+      clearInterval(id);
+    };
   }, [nextRun]);
 
   useEffect(() => {
@@ -425,7 +438,7 @@ export function useClaudeAssist(
       };
       try {
         const { from, to, entries } = await loadEntries(scope);
-        if (cancelledRef.current) throw new Error(CANCELLED);
+        if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
         let suggestions: EntrySuggestion[] = [];
         if (entries.length > 0) {
           const label = scope === "day" ? `today (${to})` : `this week (${from} to ${to})`;
@@ -435,7 +448,7 @@ export function useClaudeAssist(
             ENTRIES_SCHEMA,
             ENTRIES_BUDGET_USD[scope]
           );
-          if (cancelledRef.current) throw new Error(CANCELLED);
+          if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
           setLastRun({
             kind: scope,
             at: startedAt,
@@ -470,7 +483,7 @@ export function useClaudeAssist(
             : prev
         );
       } catch (err) {
-        const cancelled = cancelledRef.current || errorMessage(err) === CANCELLED;
+        const cancelled = wasCancelled(cancelledRef) || errorMessage(err) === CANCELLED;
         setLastRun({
           kind: scope,
           at: startedAt,
@@ -577,4 +590,9 @@ export function useClaudeAssist(
     resetReview,
     allowTool,
   };
+}
+
+// Read through a call so TypeScript doesn't narrow the ref across awaits
+function wasCancelled(ref: { current: boolean }): boolean {
+  return ref.current;
 }

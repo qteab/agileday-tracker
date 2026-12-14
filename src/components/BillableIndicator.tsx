@@ -10,12 +10,14 @@ export function BillableIndicator({ billable, className = "" }: BillableIndicato
   return (
     <span
       aria-label={label}
-      className={`inline-flex items-center justify-center text-xs font-medium shrink-0 ${
-        billable ? "text-primary/70" : "text-text-muted/15"
+      className={`group relative inline-flex h-[22px] w-[22px] shrink-0 cursor-default items-center justify-center rounded-[4px] text-sm font-bold ${
+        billable ? "text-primary" : "text-billable-off"
       } ${className}`}
-      title={label}
     >
       $
+      <span className="pointer-events-none absolute top-full left-1/2 z-50 mt-1.5 -translate-x-1/2 rounded bg-bg-dark px-2 py-1 text-xs font-medium whitespace-nowrap text-bg-card opacity-0 transition-opacity group-hover:opacity-100">
+        {label}
+      </span>
     </span>
   );
 }

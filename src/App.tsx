@@ -1,35 +1,37 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { Timer } from "./components/Timer";
-import { TabSwitcher } from "./components/TabSwitcher";
-import { TimeEntryList } from "./components/TimeEntryList";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useEffect, useState } from "react";
+
 import { AllocationView } from "./components/AllocationView";
-import { LoginScreen } from "./components/LoginScreen";
-import { UpdateChecker } from "./components/UpdateChecker";
-import { SettingsView, type SettingsTab } from "./components/SettingsView";
-import { FinalizeView } from "./components/FinalizeView";
-import { SubmissionAlert } from "./components/SubmissionAlert";
-import { FlexBadge } from "./components/FlexBadge";
-import { FlexSetupAlert } from "./components/FlexSetupAlert";
 import { ClaudeFillModal } from "./components/ClaudeFillModal";
 import { ClaudeIcon, Spinner } from "./components/ClaudeIcon";
+import { ClickUpBanner } from "./components/ClickUp";
+import { Fab } from "./components/Fab";
+import { FinalizeView } from "./components/FinalizeView";
+import { FlexBadge } from "./components/FlexBadge";
+import { FlexSetupAlert } from "./components/FlexSetupAlert";
+import { FlexView } from "./components/FlexView";
+import { InactivityBanner } from "./components/InactivityBanner";
+import { LoginScreen } from "./components/LoginScreen";
+import { ProjectCardList } from "./components/ProjectCardList";
+import { SettingsView, type SettingsPage } from "./components/SettingsView";
+import { SubmissionAlert } from "./components/SubmissionAlert";
+import { TabSwitcher } from "./components/TabSwitcher";
+import { UpdateChecker } from "./components/UpdateChecker";
+import { useTrayTimerListeners } from "./hooks/useTimer";
 import { useApp } from "./store/context";
-import type { TimeEntry } from "./api/types";
 
 export function App() {
   const { isConnected, isAuthLoading, onLogin } = useApp();
 
-  // Show nothing while checking saved auth
   if (isAuthLoading) {
     return (
-      <div className="flex items-center justify-center h-screen bg-bg">
+      <div className="flex h-screen items-center justify-center bg-bg">
         <span className="text-sm text-text-muted">Loading...</span>
       </div>
     );
   }
 
-  // Not authenticated → login screen
   if (!isConnected) {
     return <LoginScreen onLoginSuccess={onLogin} />;
   }
@@ -50,15 +52,15 @@ function ClaudeButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       onClick={onClick}
-      className={`relative w-8 h-8 flex items-center justify-center transition-colors rounded-lg hover:bg-bg ${
+      className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-bg ${
         working || ready ? "text-primary" : "text-text-muted hover:text-primary"
       }`}
       title={title}
       aria-label={title}
     >
-      {working ? <Spinner className="w-4 h-4" /> : <ClaudeIcon />}
+      {working ? <Spinner className="h-4 w-4" /> : <ClaudeIcon />}
       {ready && !working && (
-        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-primary ring-2 ring-white motion-safe:animate-pop-in" />
+        <span className="motion-safe:animate-pop-in absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-primary ring-2 ring-bg-card" />
       )}
     </button>
   );
@@ -66,82 +68,109 @@ function ClaudeButton({ onClick }: { onClick: () => void }) {
 
 function AuthenticatedApp() {
   const { state, dispatch } = useApp();
+  useTrayTimerListeners();
   const [activeTab, setActiveTab] = useState<"list" | "allocation">("list");
-  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [showFinalize, setShowFinalize] = useState(false);
-  const [dismissedWeeks, setDismissedWeeks] = useState<Set<string>>(new Set());
+  const [showFlex, setShowFlex] = useState(false);
   const [showClaudeFill, setShowClaudeFill] = useState(false);
-  const stopTimerRef = useRef<(() => void) | null>(null);
+
+  function openSettings(page: SettingsPage | null = null) {
+    setShowFinalize(false);
+    setShowFlex(false);
+    setSettingsPage(page);
+    setShowSettings(true);
+  }
+
+  function closeSettings() {
+    setShowSettings(false);
+    setSettingsPage(null);
+  }
 
   // Listen for tray menu items
   useEffect(() => {
     const unlistenSettings = listen("tray-open-settings", () => {
       setShowFinalize(false);
-      setSettingsTab("account");
+      setShowFlex(false);
+      setSettingsPage(null);
+      setShowSettings(true);
     });
     const unlistenFinalize = listen("tray-open-finalize", () => {
-      setSettingsTab(null);
+      setShowSettings(false);
+      setSettingsPage(null);
+      setShowFlex(false);
       setShowFinalize(true);
     });
     return () => {
-      unlistenSettings.then((fn) => fn()).catch(() => {});
-      unlistenFinalize.then((fn) => fn()).catch(() => {});
+      unlistenSettings
+        .then((fn) => {
+          fn();
+        })
+        .catch(() => {});
+      unlistenFinalize
+        .then((fn) => {
+          fn();
+        })
+        .catch(() => {});
     };
   }, []);
 
-  const handleContinue = useCallback(
-    (entry: TimeEntry) => {
-      dispatch({
-        type: "SET_TIMER",
-        payload: {
-          description: entry.description,
-          projectId: entry.projectId,
-          taskId: entry.taskId ?? null,
-          isRunning: true,
-          startTime: new Date().toISOString(),
-        },
-      });
-    },
-    [dispatch]
-  );
-
-  const handleStop = useCallback(() => {
-    stopTimerRef.current?.();
-  }, []);
+  const showMainContent = !showSettings && !showFinalize && !showFlex;
 
   return (
-    <div className="flex flex-col h-screen bg-bg">
+    <div className="relative flex h-screen flex-col bg-bg">
       {/* Draggable title bar */}
       <div
         onMouseDown={(e) => {
           if (e.button === 0 && e.detail === 1) {
             e.preventDefault();
-            getCurrentWindow().startDragging();
+            getCurrentWindow()
+              .startDragging()
+              .catch(() => {});
           }
         }}
-        className="flex items-center justify-between px-4 pt-5 pb-2 bg-bg-card border-b border-border cursor-default"
+        className="grid cursor-default grid-cols-[1fr_auto_1fr] items-center border-b border-border bg-bg-card px-4 pt-7 pb-0.5"
       >
-        <div className="w-24" />
-        <span className="text-xs font-semibold tracking-wide text-primary uppercase pointer-events-none">
-          QTE Time Tracker
-        </span>
-        <div className="flex items-center gap-1">
-          <ClaudeButton onClick={() => setShowClaudeFill(true)} />
+        {/* Left cell: flex badge, left-aligned on the same row as the right-side
+            buttons. The equal 1fr side columns keep the title centered no matter
+            what either side contains. */}
+        <div className="flex min-w-0 items-center justify-start">
           <FlexBadge
             onClick={() => {
               setShowFinalize(false);
-              setSettingsTab("flex");
+              closeSettings();
+              setShowFlex(true);
+            }}
+          />
+        </div>
+        <button
+          onClick={() => {
+            closeSettings();
+            setShowFinalize(false);
+            setShowFlex(false);
+          }}
+          className="h-8 text-xs font-semibold tracking-wide text-primary uppercase transition-opacity hover:opacity-70"
+          title="Home"
+        >
+          QTE Time Tracker
+        </button>
+        <div className="flex items-center justify-end gap-1">
+          <ClaudeButton
+            onClick={() => {
+              setShowClaudeFill(true);
             }}
           />
           <button
             onClick={() => {
-              setSettingsTab(null);
+              closeSettings();
+              setShowFlex(false);
               setShowFinalize(true);
             }}
-            className="w-8 h-8 flex items-center justify-center text-text-muted hover:text-text transition-colors rounded-lg hover:bg-bg"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-bg hover:text-text"
             title="Finalize Timesheet"
           >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -152,13 +181,12 @@ function AuthenticatedApp() {
           </button>
           <button
             onClick={() => {
-              setShowFinalize(false);
-              setSettingsTab("account");
+              openSettings();
             }}
-            className="w-8 h-8 flex items-center justify-center text-text-muted hover:text-text transition-colors rounded-lg hover:bg-bg"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-bg hover:text-text"
             title="Settings"
           >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -178,11 +206,12 @@ function AuthenticatedApp() {
 
       {showClaudeFill && (
         <ClaudeFillModal
-          onClose={() => setShowClaudeFill(false)}
+          onClose={() => {
+            setShowClaudeFill(false);
+          }}
           onOpenSettings={() => {
             setShowClaudeFill(false);
-            setShowFinalize(false);
-            setSettingsTab("integrations");
+            openSettings("integrations");
           }}
         />
       )}
@@ -193,9 +222,8 @@ function AuthenticatedApp() {
       {/* Submission deadline alert */}
       <SubmissionAlert
         entries={state.entries}
-        dismissedWeeks={dismissedWeeks}
         onOpenFinalize={() => {
-          setSettingsTab(null);
+          closeSettings();
           setShowFinalize(true);
         }}
       />
@@ -203,20 +231,21 @@ function AuthenticatedApp() {
       {/* Flex setup prompt */}
       <FlexSetupAlert
         onOpenSettings={() => {
-          setShowFinalize(false);
-          setSettingsTab("flex");
+          openSettings("flex");
         }}
       />
 
       {/* Error banner */}
       {state.error && (
-        <div className="flex items-center justify-between px-4 py-2 bg-danger/10 text-danger text-xs">
+        <div className="flex items-center justify-between bg-danger/10 px-4 py-2 text-xs text-danger">
           <span>{state.error}</span>
           <button
-            onClick={() => dispatch({ type: "SET_ERROR", payload: null })}
+            onClick={() => {
+              dispatch({ type: "SET_ERROR", payload: null });
+            }}
             className="hover:text-danger/70"
           >
-            <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -228,33 +257,47 @@ function AuthenticatedApp() {
         </div>
       )}
 
-      {settingsTab ? (
-        <SettingsView onBack={() => setSettingsTab(null)} defaultTab={settingsTab} />
+      {showSettings ? (
+        <SettingsView
+          key={settingsPage ?? "root"}
+          onBack={closeSettings}
+          initialPage={settingsPage}
+        />
+      ) : showFlex ? (
+        <FlexView
+          onBack={() => {
+            setShowFlex(false);
+          }}
+          onOpenSettings={(page) => {
+            openSettings(page);
+          }}
+        />
       ) : showFinalize ? (
         <FinalizeView
-          onBack={() => setShowFinalize(false)}
-          onMarkSubmitted={(weekStart) =>
-            setDismissedWeeks((prev) => new Set([...prev, weekStart]))
-          }
+          onBack={() => {
+            setShowFinalize(false);
+          }}
         />
       ) : (
         <>
-          {/* Timer */}
-          <div className="bg-bg-card border-b border-border">
-            <Timer onStopRef={stopTimerRef} />
-          </div>
-
           {/* Tab switcher */}
           <TabSwitcher active={activeTab} onChange={setActiveTab} />
 
           {/* Tab content */}
           {activeTab === "list" ? (
-            <TimeEntryList onContinue={handleContinue} onStop={handleStop} />
+            <>
+              <InactivityBanner />
+              <ClickUpBanner />
+              <ProjectCardList />
+            </>
           ) : (
             <AllocationView />
           )}
         </>
       )}
+
+      {/* FAB — only visible on the list tab */}
+      {showMainContent && activeTab === "list" && <Fab />}
     </div>
   );
 }

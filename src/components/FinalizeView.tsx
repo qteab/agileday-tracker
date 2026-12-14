@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback } from "react";
-import { useApp, useApi } from "../store/context";
+
+import type { ApiProvider } from "../api/provider";
 import {
   buildRoundingPlan,
   applyOverrides,
@@ -7,12 +8,16 @@ import {
   floorTo15,
   type DayProjectRounding,
 } from "../api/rounding";
-import { getWeekStart, fmtDate, formatWeekLabel, syncedOnly } from "../utils/week";
 import type { TimeEntry } from "../api/types";
+import { useNow } from "../hooks/useNow";
+import { posthogClient } from "../posthog";
+import { useApp, useApi } from "../store/context";
+import type { AppAction } from "../store/reducer";
+import { isEntryLocked } from "../utils/entry-lock";
+import { fmtDate, getTimesheetPeriod, syncedOnly, type TimesheetPeriod } from "../utils/week";
 
 interface FinalizeViewProps {
   onBack: () => void;
-  onMarkSubmitted: (weekStart: string) => void;
 }
 
 const WORKDAY_MINUTES = 480;
@@ -39,10 +44,7 @@ function fmtHM(minutes: number): string {
 
 type WeekStatus = "active" | "rounded" | "submitted";
 
-interface WeekSummary {
-  weekStart: string;
-  weekEnd: string;
-  label: string;
+interface WeekSummary extends TimesheetPeriod {
   totalMinutes: number;
   entryCount: number;
   groupsToRound: number;
@@ -51,50 +53,64 @@ interface WeekSummary {
   entries: TimeEntry[];
 }
 
-function computeWeekStatus(entries: TimeEntry[]): WeekStatus {
+function computeWeekStatus(entries: TimeEntry[], autoSubmit: boolean): WeekStatus {
   const synced = syncedOnly(entries);
   if (synced.length === 0) return "rounded";
   const allSubmitted = synced.every((e) => e.status === "SUBMITTED" || e.status === "APPROVED");
   if (allSubmitted) return "submitted";
-  const plan = buildRoundingPlan(synced);
+  const plan = buildRoundingPlan(synced, { includeSubmitted: autoSubmit });
   const needsRounding = plan.some((p) => p.difference > 0);
   return needsRounding ? "active" : "rounded";
 }
 
-function buildWeekSummaries(entries: TimeEntry[]): WeekSummary[] {
-  const weekMap = new Map<string, TimeEntry[]>();
+// One summary per AgileDay timesheet: weeks crossing a month boundary are split.
+function buildWeekSummaries(entries: TimeEntry[], autoSubmit: boolean): WeekSummary[] {
+  const periodMap = new Map<string, { period: TimesheetPeriod; entries: TimeEntry[] }>();
 
   for (const entry of entries) {
-    const d = new Date(entry.date + "T12:00:00");
-    const monday = getWeekStart(d);
-    const key = fmtDate(monday);
-    const existing = weekMap.get(key) ?? [];
-    existing.push(entry);
-    weekMap.set(key, existing);
+    const period = getTimesheetPeriod(entry.date);
+    const group = periodMap.get(period.start) ?? { period, entries: [] };
+    group.entries.push(entry);
+    periodMap.set(period.start, group);
   }
 
   const summaries: WeekSummary[] = [];
-  for (const [weekStartStr, weekEntries] of weekMap) {
-    const monday = new Date(weekStartStr + "T12:00:00");
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
+  for (const { period, entries: weekEntries } of periodMap.values()) {
     const synced = syncedOnly(weekEntries);
-    const plan = buildRoundingPlan(synced);
+    const plan = buildRoundingPlan(synced, { includeSubmitted: autoSubmit });
 
     summaries.push({
-      weekStart: weekStartStr,
-      weekEnd: fmtDate(sunday),
-      label: formatWeekLabel(monday),
+      ...period,
       totalMinutes: weekEntries.reduce((s, e) => s + e.minutes, 0),
       entryCount: weekEntries.length,
       groupsToRound: plan.filter((p) => p.difference > 0).length,
       unsavedCount: weekEntries.length - synced.length,
-      status: computeWeekStatus(weekEntries),
+      status: computeWeekStatus(weekEntries, autoSubmit),
       entries: weekEntries,
     });
   }
 
-  return summaries.sort((a, b) => b.weekStart.localeCompare(a.weekStart));
+  return summaries.sort((a, b) => b.start.localeCompare(a.start));
+}
+
+/** Re-read the ±30-day entry window after a write so statuses reflect AgileDay. */
+async function reloadEntries(
+  api: ApiProvider,
+  employeeId: string,
+  dispatch: (a: AppAction) => void
+) {
+  dispatch({ type: "SET_LOADING", payload: true });
+  try {
+    const now = new Date();
+    const past = new Date(now);
+    past.setDate(past.getDate() - 30);
+    const future = new Date(now);
+    future.setDate(future.getDate() + 30);
+    const entries = await api.getTimeEntries(employeeId, fmtDate(past), fmtDate(future));
+    dispatch({ type: "SET_ENTRIES", payload: entries });
+  } finally {
+    dispatch({ type: "SET_LOADING", payload: false });
+  }
 }
 
 // --- Status badge ---
@@ -108,7 +124,7 @@ function StatusBadge({ status }: { status: WeekStatus }) {
 
   return (
     <span
-      className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${config.bg} ${config.text}`}
+      className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${config.bg} ${config.text}`}
     >
       {config.label}
     </span>
@@ -119,14 +135,14 @@ function StatusBadge({ status }: { status: WeekStatus }) {
 
 function RoundingInfoPanel({ onClose }: { onClose: () => void }) {
   return (
-    <div className="flex flex-col flex-1 overflow-y-auto">
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
+    <div className="flex flex-1 flex-col overflow-y-auto">
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
         <button
           onClick={onClose}
-          className="w-8 h-8 flex items-center justify-center text-text-muted hover:text-text transition-colors rounded-lg hover:bg-bg"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-bg hover:text-text"
           title="Back"
         >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -138,7 +154,7 @@ function RoundingInfoPanel({ onClose }: { onClose: () => void }) {
         <span className="text-sm font-semibold text-text">Rounding Policy</span>
       </div>
 
-      <div className="px-4 py-4 space-y-4">
+      <div className="space-y-4 px-4 py-4">
         <p className="text-sm text-text">
           Rounding is applied per <strong>project per day</strong>. Each day&apos;s entries for a
           project are summed, then rounded up to the nearest 15-minute increment. The difference is
@@ -146,10 +162,10 @@ function RoundingInfoPanel({ onClose }: { onClose: () => void }) {
         </p>
 
         <div>
-          <h4 className="text-xs font-semibold text-text-muted uppercase tracking-wide mb-2">
+          <h4 className="mb-2 text-xs font-semibold tracking-wide text-text-muted uppercase">
             Example
           </h4>
-          <div className="bg-white rounded-lg border border-border p-3 text-sm space-y-2">
+          <div className="space-y-2 rounded-lg border border-border bg-bg-card p-3 text-sm">
             <p className="text-text-muted">
               Project A on Monday: 2:30 + 1:17 = <strong>3:47</strong>
             </p>
@@ -190,20 +206,24 @@ function RoundedTotalInput({
   return (
     <div className="flex items-center gap-1.5">
       <button
-        onClick={() => onChange(Math.max(min, group.roundedTotal - 15))}
+        onClick={() => {
+          onChange(Math.max(min, group.roundedTotal - 15));
+        }}
         disabled={group.roundedTotal <= min}
-        className="w-5 h-5 flex items-center justify-center rounded text-[10px] font-bold text-text-muted bg-bg hover:bg-border transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+        className="flex h-5 w-5 items-center justify-center rounded bg-bg text-[10px] font-bold text-text-muted transition-colors hover:bg-border disabled:cursor-not-allowed disabled:opacity-30"
         title="Decrease by 15 min"
       >
         −
       </button>
-      <span className="text-xs tabular-nums font-medium text-primary min-w-[36px] text-center">
+      <span className="min-w-[36px] text-center text-xs font-medium text-primary tabular-nums">
         {fmtHM(group.roundedTotal)}
       </span>
       <button
-        onClick={() => onChange(Math.min(max, group.roundedTotal + 15))}
+        onClick={() => {
+          onChange(Math.min(max, group.roundedTotal + 15));
+        }}
         disabled={group.roundedTotal >= max}
-        className="w-5 h-5 flex items-center justify-center rounded text-[10px] font-bold text-text-muted bg-bg hover:bg-border transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+        className="flex h-5 w-5 items-center justify-center rounded bg-bg text-[10px] font-bold text-text-muted transition-colors hover:bg-border disabled:cursor-not-allowed disabled:opacity-30"
         title="Increase by 15 min"
       >
         +
@@ -214,33 +234,44 @@ function RoundedTotalInput({
 
 // --- Main component ---
 
-export function FinalizeView({ onBack, onMarkSubmitted }: FinalizeViewProps) {
+export function FinalizeView({ onBack }: FinalizeViewProps) {
   const { state } = useApp();
   const [selectedWeek, setSelectedWeek] = useState<WeekSummary | null>(null);
   const [showInfo, setShowInfo] = useState(false);
 
-  const today = new Date();
-  const todayStr = fmtDate(today);
+  const todayStr = fmtDate(useNow());
 
   const weeks = useMemo(() => {
     const pastEntries = state.entries.filter((e) => e.date <= todayStr);
-    return buildWeekSummaries(pastEntries);
-  }, [state.entries, todayStr]);
+    return buildWeekSummaries(pastEntries, state.displayPrefs.autoSubmit);
+  }, [state.entries, todayStr, state.displayPrefs.autoSubmit]);
 
   if (showInfo) {
-    return <RoundingInfoPanel onClose={() => setShowInfo(false)} />;
+    return (
+      <RoundingInfoPanel
+        onClose={() => {
+          setShowInfo(false);
+        }}
+      />
+    );
   }
 
   return (
-    <div className="flex flex-col flex-1 overflow-y-auto">
+    <div className="flex flex-1 flex-col overflow-y-auto">
       {/* Header */}
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
+      <div className="flex items-center gap-2 border-b border-border px-4 py-3">
         <button
-          onClick={selectedWeek ? () => setSelectedWeek(null) : onBack}
-          className="w-8 h-8 flex items-center justify-center text-text-muted hover:text-text transition-colors rounded-lg hover:bg-bg"
+          onClick={
+            selectedWeek
+              ? () => {
+                  setSelectedWeek(null);
+                }
+              : onBack
+          }
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-bg hover:text-text"
           title="Back"
         >
-          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -249,7 +280,7 @@ export function FinalizeView({ onBack, onMarkSubmitted }: FinalizeViewProps) {
             />
           </svg>
         </button>
-        <span className="text-sm font-semibold text-text flex-1">
+        <span className="flex-1 text-sm font-semibold text-text">
           {selectedWeek ? selectedWeek.label : "Finalize Timesheet"}
         </span>
         {selectedWeek && <StatusBadge status={selectedWeek.status} />}
@@ -258,11 +289,15 @@ export function FinalizeView({ onBack, onMarkSubmitted }: FinalizeViewProps) {
       {selectedWeek ? (
         <WeekDetail
           week={selectedWeek}
-          onRounded={() => setSelectedWeek(null)}
-          onShowInfo={() => setShowInfo(true)}
+          onRounded={() => {
+            setSelectedWeek(null);
+          }}
+          onShowInfo={() => {
+            setShowInfo(true);
+          }}
         />
       ) : (
-        <WeekList weeks={weeks} onSelect={setSelectedWeek} onMarkSubmitted={onMarkSubmitted} />
+        <WeekList weeks={weeks} onSelect={setSelectedWeek} />
       )}
     </div>
   );
@@ -273,37 +308,37 @@ export function FinalizeView({ onBack, onMarkSubmitted }: FinalizeViewProps) {
 function WeekList({
   weeks,
   onSelect,
-  onMarkSubmitted,
 }: {
   weeks: WeekSummary[];
   onSelect: (w: WeekSummary) => void;
-  onMarkSubmitted: (weekStart: string) => void;
 }) {
   if (weeks.length === 0) {
     return (
-      <div className="flex-1 flex items-center justify-center p-8">
+      <div className="flex flex-1 items-center justify-center p-8">
         <p className="text-sm text-text-muted">No entries to finalize.</p>
       </div>
     );
   }
 
   return (
-    <div className="px-4 py-3 space-y-2">
+    <div className="space-y-2 px-4 py-3">
       {weeks.map((week) => (
         <div
-          key={week.weekStart}
+          key={week.start}
           role="button"
           tabIndex={0}
-          onClick={() => onSelect(week)}
+          onClick={() => {
+            onSelect(week);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") {
               e.preventDefault();
               onSelect(week);
             }
           }}
-          className="w-full text-left bg-white rounded-lg border border-border p-3 hover:border-text-muted transition-colors cursor-pointer"
+          className="w-full cursor-pointer rounded-lg border border-border bg-bg-card p-3 text-left transition-colors hover:border-text-muted"
         >
-          <div className="flex items-center justify-between mb-1">
+          <div className="mb-1 flex items-center justify-between">
             <span className="text-sm font-medium text-text">{week.label}</span>
             <StatusBadge status={week.status} />
           </div>
@@ -320,19 +355,83 @@ function WeekList({
               </>
             )}
           </div>
-          {week.status === "rounded" && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onMarkSubmitted(week.weekStart);
-              }}
-              className="mt-2 w-full py-1.5 text-[10px] font-medium text-primary bg-primary/10 rounded-lg hover:bg-primary/20 transition-colors"
-            >
-              Mark as submitted
-            </button>
-          )}
+          {week.status === "rounded" && week.unsavedCount === 0 && <SubmitButton week={week} />}
         </div>
       ))}
+    </div>
+  );
+}
+
+// --- Submit to AgileDay ---
+
+function SubmitButton({ week }: { week: WeekSummary }) {
+  const { state, dispatch } = useApp();
+  const api = useApi();
+  const [confirming, setConfirming] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function handleSubmit() {
+    if (!state.employee) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      await api.submitTimesheet(state.employee.id, week.weekStart, week.month);
+      posthogClient?.capture("timesheet_submitted", { entry_count: week.entryCount });
+      await reloadEntries(api, state.employee.id, dispatch);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to submit timesheet");
+      setSubmitting(false);
+      setConfirming(false);
+    }
+  }
+
+  const btn = "py-1.5 text-[10px] font-medium rounded-lg transition-colors disabled:opacity-50";
+
+  return (
+    // Clicks here must not open the week detail behind it
+    <div
+      className="mt-2 space-y-1.5"
+      onClick={(e) => {
+        e.stopPropagation();
+      }}
+      role="presentation"
+    >
+      {error && (
+        <p className="rounded-lg bg-danger/10 px-2 py-1 text-[10px] text-danger">{error}</p>
+      )}
+      {confirming ? (
+        <div className="flex items-center gap-2">
+          <span className="flex-1 text-[10px] text-text-muted">Submit {week.label}?</span>
+          <button
+            onClick={() => {
+              void handleSubmit();
+            }}
+            disabled={submitting}
+            className={`${btn} bg-primary px-3 text-white hover:bg-primary-dark`}
+          >
+            {submitting ? "Submitting..." : "Yes, submit"}
+          </button>
+          <button
+            onClick={() => {
+              setConfirming(false);
+            }}
+            disabled={submitting}
+            className={`${btn} bg-bg px-3 text-text-muted hover:bg-border`}
+          >
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          onClick={() => {
+            setConfirming(true);
+          }}
+          className={`${btn} w-full bg-primary/10 text-primary hover:bg-primary/20`}
+        >
+          Submit to AgileDay
+        </button>
+      )}
     </div>
   );
 }
@@ -357,11 +456,20 @@ function WeekDetail({
 
   const synced = useMemo(() => syncedOnly(week.entries), [week.entries]);
   const unsavedCount = week.entries.length - synced.length;
-  const basePlan = useMemo(() => buildRoundingPlan(synced), [synced]);
-  const plan = useMemo(() => applyOverrides(basePlan, overrides), [basePlan, overrides]);
+  const autoSubmit = state.displayPrefs.autoSubmit;
+  const basePlan = useMemo(
+    () => buildRoundingPlan(synced, { includeSubmitted: autoSubmit }),
+    [synced, autoSubmit]
+  );
+  const plan = useMemo(
+    () => applyOverrides(basePlan, overrides, { includeSubmitted: autoSubmit }),
+    [basePlan, overrides, autoSubmit]
+  );
   const groupsToRound = plan.filter((p) => p.difference !== 0);
   const adjustedEntries = plan.flatMap((p) => p.entries.filter((e) => e.isAdjusted));
-  const canRound = groupsToRound.length > 0 && week.status !== "submitted";
+  // A submitted week is still roundable while auto-submit is on: it submits
+  // every week the app writes to, so the badge alone must not disable this.
+  const canRound = groupsToRound.length > 0 && (autoSubmit || week.status !== "submitted");
 
   const handleOverride = useCallback((key: string, value: number) => {
     setOverrides((prev) => {
@@ -399,21 +507,15 @@ function WeekDetail({
       const updates = adjustedEntries.map((e) => ({
         id: e.id,
         minutes: e.adjustedMinutes,
+        // Carried so auto-submit can resolve which weeks this round touched.
+        date: e.date,
       }));
       await api.batchUpdateEntries(state.employee.id, updates);
-
-      // Trigger sync to reload fresh data
-      dispatch({ type: "SET_LOADING", payload: true });
-      const fmt = (d: Date) =>
-        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      const now = new Date();
-      const past = new Date(now);
-      past.setDate(past.getDate() - 30);
-      const future = new Date(now);
-      future.setDate(future.getDate() + 30);
-      const entries = await api.getTimeEntries(state.employee.id, fmt(past), fmt(future));
-      dispatch({ type: "SET_ENTRIES", payload: entries });
-      dispatch({ type: "SET_LOADING", payload: false });
+      posthogClient?.capture("timesheet_rounded", {
+        adjusted_entry_count: adjustedEntries.length,
+        rounded_group_count: groupsToRound.length,
+      });
+      await reloadEntries(api, state.employee.id, dispatch);
 
       onRounded();
     } catch (err) {
@@ -425,13 +527,13 @@ function WeekDetail({
   }
 
   return (
-    <div className="flex flex-col flex-1">
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+    <div className="flex flex-1 flex-col">
+      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
         {/* Unsaved warning */}
         {unsavedCount > 0 && (
-          <div className="flex items-center gap-2 p-3 bg-amber-50 rounded-lg border border-amber-200 text-xs text-amber-800">
+          <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
             <svg
-              className="w-3.5 h-3.5 shrink-0"
+              className="h-3.5 w-3.5 shrink-0"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -462,11 +564,11 @@ function WeekDetail({
           const adjustedOff = dayAdjusted !== WORKDAY_MINUTES;
 
           return (
-            <div key={date} className="bg-white rounded-lg border border-border overflow-hidden">
-              <div className="flex items-center justify-between px-3 py-2 bg-bg/50 border-b border-border">
+            <div key={date} className="overflow-hidden rounded-lg border border-border bg-bg-card">
+              <div className="flex items-center justify-between border-b border-border bg-bg/50 px-3 py-2">
                 <span className="text-xs font-medium text-text">{formatDayLabel(date)}</span>
                 <span
-                  className={`text-xs tabular-nums font-medium ${adjustedOff ? "text-amber-600" : "text-text-muted"}`}
+                  className={`text-xs font-medium tabular-nums ${adjustedOff ? "text-amber-600" : "text-text-muted"}`}
                 >
                   {fmtHM(dayTotal)}
                   {hasChanges && ` → ${fmtHM(dayAdjusted)}`}
@@ -478,9 +580,9 @@ function WeekDetail({
                     key={group.projectId}
                     group={group}
                     projectColor={projectColors.get(group.projectId)}
-                    onOverride={(value) =>
-                      handleOverride(`${group.projectId}:${group.date}`, value)
-                    }
+                    onOverride={(value) => {
+                      handleOverride(`${group.projectId}:${group.date}`, value);
+                    }}
                   />
                 ))}
               </div>
@@ -490,8 +592,8 @@ function WeekDetail({
       </div>
 
       {/* Round All section */}
-      <div className="border-t border-border bg-bg-card px-4 py-3 space-y-2">
-        {error && <p className="text-xs text-danger bg-danger/10 rounded-lg px-3 py-2">{error}</p>}
+      <div className="space-y-2 border-t border-border bg-bg-card px-4 py-3">
+        {error && <p className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{error}</p>}
 
         <div className="flex items-start gap-1.5 text-xs text-text-muted">
           <span>
@@ -500,7 +602,7 @@ function WeekDetail({
           </span>
           <button
             onClick={onShowInfo}
-            className="w-4 h-4 shrink-0 rounded-full bg-text-muted/20 text-text-muted text-[10px] font-bold leading-none inline-flex items-center justify-center hover:bg-text-muted/30 transition-colors"
+            className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-text-muted/20 text-[10px] leading-none font-bold text-text-muted transition-colors hover:bg-text-muted/30"
           >
             ?
           </button>
@@ -512,27 +614,33 @@ function WeekDetail({
               Adjust {adjustedEntries.length} {adjustedEntries.length === 1 ? "entry" : "entries"}?
             </span>
             <button
-              onClick={handleRound}
+              onClick={() => {
+                void handleRound();
+              }}
               disabled={rounding}
-              className="px-4 py-1.5 text-xs font-medium text-white bg-primary rounded-lg hover:bg-primary-dark transition-colors disabled:opacity-50"
+              className="rounded-lg bg-primary px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-primary-dark disabled:opacity-50"
             >
               {rounding ? "Rounding..." : "Yes, apply"}
             </button>
             <button
-              onClick={() => setShowConfirm(false)}
+              onClick={() => {
+                setShowConfirm(false);
+              }}
               disabled={rounding}
-              className="px-3 py-1.5 text-xs font-medium text-text-muted bg-bg rounded-lg hover:bg-border transition-colors"
+              className="rounded-lg bg-bg px-3 py-1.5 text-xs font-medium text-text-muted transition-colors hover:bg-border"
             >
               Cancel
             </button>
           </div>
         ) : (
           <button
-            onClick={() => setShowConfirm(true)}
+            onClick={() => {
+              setShowConfirm(true);
+            }}
             disabled={!canRound}
-            className="w-full py-2 text-sm font-medium text-white bg-primary rounded-lg hover:bg-primary-dark transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full rounded-lg bg-primary py-2 text-sm font-medium text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {week.status === "submitted"
+            {week.status === "submitted" && !autoSubmit
               ? "Already submitted"
               : groupsToRound.length === 0
                 ? "All entries rounded"
@@ -552,25 +660,26 @@ function ProjectGroupSection({
   onOverride,
 }: {
   group: DayProjectRounding;
-  projectColor?: string;
+  projectColor?: string | undefined;
   onOverride: (value: number) => void;
 }) {
+  const { state } = useApp();
   const needsRounding = ceilTo15(group.totalMinutes) !== group.totalMinutes;
-  const isLocked = group.entries.every((e) => e.status === "SUBMITTED" || e.status === "APPROVED");
+  const isLocked = group.entries.every((e) => isEntryLocked(e, state.displayPrefs.autoSubmit));
 
   return (
     <div
       className={`flex items-center gap-2 px-3 py-2 ${isLocked ? "opacity-50" : ""} ${needsRounding ? "bg-primary/5" : ""}`}
     >
       {projectColor && (
-        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: projectColor }} />
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: projectColor }} />
       )}
-      <div className="flex-1 min-w-0">
-        <div className="text-xs font-medium text-text truncate">
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-xs font-medium text-text">
           {group.projectName ?? "Unknown project"}
         </div>
       </div>
-      <div className="text-xs tabular-nums text-right shrink-0 flex items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2 text-right text-xs tabular-nums">
         {needsRounding ? (
           <>
             <span className="text-text-muted">{fmtHM(group.totalMinutes)}</span>
@@ -578,11 +687,14 @@ function ProjectGroupSection({
             <RoundedTotalInput group={group} onChange={onOverride} />
           </>
         ) : (
-          <span className="text-text-muted">{fmtHM(group.totalMinutes)}</span>
+          // totalMinutes counts only unsubmitted entries (what rounding touches); show them all
+          <span className="text-text-muted">
+            {fmtHM(group.entries.reduce((s, e) => s + e.currentMinutes, 0))}
+          </span>
         )}
         {isLocked && (
           <svg
-            className="w-3 h-3 inline-block text-text-muted"
+            className="inline-block h-3 w-3 text-text-muted"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"

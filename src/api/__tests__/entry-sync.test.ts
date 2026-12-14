@@ -7,12 +7,13 @@
  * See specs/agileday-tracker/entry-sync.md for the full specification.
  */
 
-import { describe, it, expect, beforeEach, vi, type Mock } from "vitest";
-import { createAgileDayProvider, type AgileDayConfig } from "../agileday";
-import type { ApiProvider } from "../provider";
-import type { AuthState } from "../auth";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 
-const mockFetch = vi.fn() as Mock;
+import { createAgileDayProvider, type AgileDayConfig } from "../agileday";
+import type { AuthState } from "../auth";
+import type { ApiProvider } from "../provider";
+
+const mockFetch = vi.fn<typeof globalThis.fetch>();
 vi.stubGlobal("fetch", mockFetch);
 vi.mock("@tauri-apps/plugin-http", () => ({
   fetch: (...args: Parameters<typeof globalThis.fetch>) => mockFetch(...args),
@@ -40,6 +41,79 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
+type RawEntryLike = Record<string, unknown>;
+
+/** An entry as the client writes it in a PATCH/POST body. */
+interface SentEntry {
+  id?: string;
+  minutes?: number;
+  description?: string;
+}
+
+/** JSON body of the nth fetch call — the client always sends a JSON string. */
+function sentBody(n: number): SentEntry[] {
+  return JSON.parse(mockFetch.mock.calls[n]?.[1]?.body as string) as SentEntry[];
+}
+
+interface FetchRoutes {
+  /** GET /v1/time_entry/employee/id/{id}?startDate=&endDate= — primary read */
+  dateRange?: RawEntryLike[];
+  /** HTTP status for the primary read, to exercise the fallback */
+  dateRangeStatus?: number;
+  /** GET /v1/time_entry/employee/id/{id}/updated — fallback read */
+  updated?: RawEntryLike[];
+  /** GET /v1/timesheets/{id}/summary, keyed by the `month` query param */
+  summaryByMonth?: Record<string, RawEntryLike[]>;
+  /** Response body for any non-GET call (POST/PATCH/DELETE) */
+  write?: RawEntryLike[];
+}
+
+/**
+ * Route mocked fetch by URL instead of call order, so a test can assert which
+ * endpoints were hit without depending on how many calls precede them.
+ */
+function routeFetch(routes: FetchRoutes) {
+  mockFetch.mockImplementation((rawUrl, init) => {
+    const url = new URL(rawUrl as string);
+    const path = url.pathname;
+
+    if ((init?.method ?? "GET") !== "GET") {
+      return Promise.resolve(jsonResponse(routes.write ?? []));
+    }
+    if (path.endsWith("/updated")) {
+      return Promise.resolve(jsonResponse(routes.updated ?? []));
+    }
+    if (path.includes("/v1/timesheets/")) {
+      const month = url.searchParams.get("month") ?? "";
+      return Promise.resolve(jsonResponse({ entries: routes.summaryByMonth?.[month] ?? [] }));
+    }
+    if (path.includes("/v1/time_entry/employee/id/")) {
+      const status = routes.dateRangeStatus ?? 200;
+      if (status >= 400) {
+        return Promise.resolve(jsonResponse({ message: "boom" }, status));
+      }
+      return Promise.resolve(jsonResponse(routes.dateRange ?? []));
+    }
+    return Promise.resolve(jsonResponse([]));
+  });
+}
+
+/** Every URL the mocked fetch was called with. */
+function fetchedUrls(): string[] {
+  return mockFetch.mock.calls.map((call) => call[0] as string);
+}
+
+/** Non-GET calls the mocked fetch received, as {method, body}. */
+function writeCalls(): { method: string; body: SentEntry[] }[] {
+  return mockFetch.mock.calls
+    .map(([, init]) => ({ method: init?.method ?? "GET", body: init?.body }))
+    .filter((call) => call.method !== "GET")
+    .map((call) => ({
+      method: call.method,
+      body: call.body ? (JSON.parse(call.body as string) as SentEntry[]) : [],
+    }));
+}
+
 const TEST_CONFIG: AgileDayConfig = {
   apiBaseUrl: "https://qvik.agileday.io/api",
   authConfig: {
@@ -61,13 +135,7 @@ let authState: AuthState | null;
 beforeEach(() => {
   mockFetch.mockReset();
   authState = { ...VALID_AUTH };
-  provider = createAgileDayProvider(
-    TEST_CONFIG,
-    () => authState,
-    vi.fn(),
-    vi.fn(),
-    mockFetch as typeof globalThis.fetch
-  );
+  provider = createAgileDayProvider(TEST_CONFIG, () => authState, vi.fn(), vi.fn(), mockFetch);
 });
 
 // =============================================================================
@@ -76,7 +144,7 @@ beforeEach(() => {
 
 describe("Create (Timer Stop)", () => {
   it("creates a new entry when no existing match in AgileDay", async () => {
-    // /updated query returns no matches
+    // same-day lookup returns no matches
     mockFetch.mockResolvedValueOnce(jsonResponse([]));
     // POST creates entry
     mockFetch.mockResolvedValueOnce(
@@ -101,16 +169,16 @@ describe("Create (Timer Stop)", () => {
       status: "SAVED",
     });
 
-    // First call: /updated query
-    expect(mockFetch.mock.calls[0][0]).toContain("/updated");
+    // First call: existence lookup for that day (by work date, not update time)
+    expect(mockFetch.mock.calls[0]?.[0]).toContain("startDate=2026-04-28&endDate=2026-04-29");
     // Second call: POST
-    expect(mockFetch.mock.calls[1][1].method).toBe("POST");
+    expect(mockFetch.mock.calls[1]?.[1]?.method).toBe("POST");
     expect(entry.id).toBe("agile-1");
     expect(entry.minutes).toBe(5);
   });
 
-  it("PATCHes existing entry when one match found", async () => {
-    // /updated returns one existing entry with 10 min
+  it("PATCHes existing entry with app's full state (overwrite)", async () => {
+    // /updated returns one existing entry
     mockFetch.mockResolvedValueOnce(
       jsonResponse([
         {
@@ -118,7 +186,7 @@ describe("Create (Timer Stop)", () => {
           date: "2026-04-28",
           minutes: 10,
           status: "SAVED",
-          description: "code review",
+          description: "old desc",
           projectId: "p1",
         },
       ])
@@ -131,99 +199,27 @@ describe("Create (Timer Stop)", () => {
           date: "2026-04-28",
           minutes: 15,
           status: "SAVED",
-          description: "code review",
+          description: "- code review",
           projectId: "p1",
         },
       ])
     );
 
     const entry = await provider.createTimeEntry("emp-1", {
-      description: "code review",
+      description: "- code review",
       projectId: "p1",
       date: "2026-04-28",
       startTime: "2026-04-28T09:30:00Z",
-      minutes: 5,
+      minutes: 15,
       status: "SAVED",
     });
 
-    expect(mockFetch.mock.calls[1][1].method).toBe("PATCH");
-    const patchBody = JSON.parse(mockFetch.mock.calls[1][1].body);
-    expect(patchBody[0].minutes).toBe(15); // 10 existing + 5 new
+    expect(mockFetch.mock.calls[1]?.[1]?.method).toBe("PATCH");
+    const patchBody = sentBody(1);
+    // App sends full state — minutes and description overwrite, not merge
+    expect(patchBody[0]?.minutes).toBe(15);
+    expect(patchBody[0]?.description).toBe("- code review");
     expect(entry.id).toBe("agile-existing");
-    expect(entry.minutes).toBe(15);
-  });
-
-  it("consolidates when multiple matches found: creates new + deletes old", async () => {
-    // /updated returns 3 duplicates with different descriptions (plain text, as created by single sessions)
-    mockFetch.mockResolvedValueOnce(
-      jsonResponse([
-        {
-          id: "dup-1",
-          date: "2026-04-28",
-          minutes: 2,
-          status: "SAVED",
-          description: "review",
-          projectId: "p1",
-        },
-        {
-          id: "dup-2",
-          date: "2026-04-28",
-          minutes: 3,
-          status: "SAVED",
-          description: "planning",
-          projectId: "p1",
-        },
-        {
-          id: "dup-3",
-          date: "2026-04-28",
-          minutes: 4,
-          status: "SAVED",
-          description: "dev",
-          projectId: "p1",
-        },
-      ])
-    );
-    // POST consolidated entry (2+3+4+5 = 14 min, merged descriptions)
-    mockFetch.mockResolvedValueOnce(
-      jsonResponse([
-        {
-          id: "consolidated",
-          date: "2026-04-28",
-          minutes: 14,
-          status: "SAVED",
-          description: "- review\n- planning\n- dev\n- testing",
-          projectId: "p1",
-        },
-      ])
-    );
-    // DELETE dup-1, dup-2, dup-3 (one by one)
-    mockFetch.mockResolvedValueOnce(jsonResponse([{ id: "dup-1" }]));
-    mockFetch.mockResolvedValueOnce(jsonResponse([{ id: "dup-2" }]));
-    mockFetch.mockResolvedValueOnce(jsonResponse([{ id: "dup-3" }]));
-
-    const entry = await provider.createTimeEntry("emp-1", {
-      description: "testing",
-      projectId: "p1",
-      date: "2026-04-28",
-      startTime: "2026-04-28T10:00:00Z",
-      minutes: 5,
-      status: "SAVED",
-    });
-
-    // POST with consolidated total
-    const postBody = JSON.parse(mockFetch.mock.calls[1][1].body);
-    expect(postBody[0].minutes).toBe(14); // 2+3+4+5
-
-    // Descriptions from all duplicates + new are merged into dash-prefixed lines
-    expect(postBody[0].description).toBe("- review\n- planning\n- dev\n- testing");
-
-    // 3 DELETE calls
-    expect(mockFetch.mock.calls[2][0]).toContain("ids=dup-1");
-    expect(mockFetch.mock.calls[3][0]).toContain("ids=dup-2");
-    expect(mockFetch.mock.calls[4][0]).toContain("ids=dup-3");
-
-    expect(entry.id).toBe("consolidated");
-    expect(entry.minutes).toBe(14);
   });
 
   it("only matches entries with same project+task+date+SAVED status", async () => {
@@ -283,51 +279,46 @@ describe("Create (Timer Stop)", () => {
     });
 
     // Should POST (no SAVED match for same project+task+date)
-    expect(mockFetch.mock.calls[1][1].method).toBe("POST");
+    expect(mockFetch.mock.calls[1]?.[1]?.method).toBe("POST");
   });
 
-  it("different description on same project+task+date merges into existing entry", async () => {
-    // /updated returns an entry with different description but same project+task+date
-    mockFetch.mockResolvedValueOnce(
-      jsonResponse([
-        {
-          id: "existing",
-          date: "2026-04-28",
-          minutes: 30,
-          status: "SAVED",
-          description: "- meetings",
-          projectId: "p1",
-        },
-      ])
-    );
-    // PATCH (merges descriptions)
-    mockFetch.mockResolvedValueOnce(
-      jsonResponse([
-        {
-          id: "existing",
-          date: "2026-04-28",
-          minutes: 45,
-          status: "SAVED",
-          description: "- meetings\n- code review",
-          projectId: "p1",
-        },
-      ])
-    );
-
-    await provider.createTimeEntry("emp-1", {
-      description: "code review",
+  it("PATCHes an existing entry last updated before its own work date", async () => {
+    // The existence lookup used /updated?updatedAfter={entry.date}, which
+    // cannot see an entry left untouched since before that date — so the app
+    // POSTed a duplicate instead of updating it.
+    const existing = {
+      id: "stale-1",
+      date: "2026-08-05",
+      minutes: 60,
+      status: "SAVED",
+      description: "planning",
       projectId: "p1",
-      date: "2026-04-28",
-      startTime: "2026-04-28T09:00:00Z",
-      minutes: 15,
+      taskId: "t1",
+    };
+    routeFetch({ dateRange: [existing], write: [{ ...existing, minutes: 90 }] });
+
+    const result = await provider.createTimeEntry("emp-1", {
+      description: "planning",
+      projectId: "p1",
+      taskId: "t1",
+      date: "2026-08-05",
+      startTime: "2026-08-05T09:00:00Z",
+      minutes: 90,
       status: "SAVED",
     });
 
-    // Should PATCH (same project+task+date, descriptions are merged)
-    expect(mockFetch.mock.calls[1][1].method).toBe("PATCH");
-    const body = JSON.parse(mockFetch.mock.calls[1][1].body);
-    expect(body[0].minutes).toBe(45);
-    expect(body[0].description).toBe("- meetings\n- code review");
+    const writes = writeCalls();
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.method).toBe("PATCH");
+    expect(writes[0]?.body[0]?.id).toBe("stale-1");
+    expect(result.minutes).toBe(90);
+
+    // Lookup is a single-day range: startDate inclusive, endDate exclusive.
+    const lookup = fetchedUrls().find((url) => url.includes("/v1/time_entry/employee/id/emp-1?"));
+    expect(lookup).toBeDefined();
+    const params = new URL(lookup as string).searchParams;
+    expect(params.get("startDate")).toBe("2026-08-05");
+    expect(params.get("endDate")).toBe("2026-08-06");
   });
 });
 
@@ -341,8 +332,8 @@ describe("Delete (deleteTimeEntry)", () => {
 
     await provider.deleteTimeEntry(["agile-1"]);
 
-    expect(mockFetch.mock.calls[0][0]).toContain("ids=agile-1");
-    expect(mockFetch.mock.calls[0][1].method).toBe("DELETE");
+    expect(mockFetch.mock.calls[0]?.[0]).toContain("ids=agile-1");
+    expect(mockFetch.mock.calls[0]?.[1]?.method).toBe("DELETE");
   });
 
   it("skips API call for empty ID list", async () => {
@@ -375,20 +366,14 @@ describe("Update (updateTimeEntry)", () => {
       minutes: 30,
     });
 
-    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(body[0].id).toBe("agile-1");
-    expect(body[0].description).toBe("updated");
-    expect(body[0].minutes).toBe(30);
+    const body = sentBody(0);
+    expect(body[0]?.id).toBe("agile-1");
+    expect(body[0]?.description).toBe("updated");
+    expect(body[0]?.minutes).toBe(30);
     expect(body[0]).not.toHaveProperty("projectId");
   });
 
-  it("sends group total when editing one session in a multi-session group", async () => {
-    // Scenario: Group has Session A (3 min) + Session B (7 min) = 10 min on AgileDay
-    // User edits Session A to 5 min
-    // The component calculates: groupTotal = 5 (edited) + 7 (other) = 12
-    // Then calls updateTimeEntry with minutes: 12
-    //
-    // This test verifies the API receives and returns the correct total.
+  it("sends total minutes on update", async () => {
     mockFetch.mockResolvedValueOnce(
       jsonResponse([
         {
@@ -406,13 +391,12 @@ describe("Update (updateTimeEntry)", () => {
       minutes: 12, // group total: edited 5 + other 7
     });
 
-    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(body[0].minutes).toBe(12);
+    const body = sentBody(0);
+    expect(body[0]?.minutes).toBe(12);
     expect(result.minutes).toBe(12);
   });
 
-  it("swaps description when editing a session in a grouped entry", async () => {
-    // Simulates EntryEditModal.handleSave: removeDescription(old) + mergeDescriptions(new)
+  it("updates description on entry", async () => {
     mockFetch.mockResolvedValueOnce(
       jsonResponse([
         {
@@ -431,51 +415,9 @@ describe("Update (updateTimeEntry)", () => {
       minutes: 75,
     });
 
-    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(body[0].description).toBe("- planning\n- new desc");
+    const body = sentBody(0);
+    expect(body[0]?.description).toBe("- planning\n- new desc");
     expect(result.description).toBe("- planning\n- new desc");
-  });
-});
-
-// =============================================================================
-// DELETE: Grouped session removal (mirrors EntryEditModal.handleDelete)
-// =============================================================================
-
-describe("Delete (grouped session removal)", () => {
-  it("PATCHes with reduced minutes and updated description when other sessions remain", async () => {
-    // Simulates: group has 3 sessions, user deletes one.
-    // EntryEditModal calculates remaining total and calls updateTimeEntry.
-    mockFetch.mockResolvedValueOnce(
-      jsonResponse([
-        {
-          id: "agile-1",
-          date: "2026-04-28",
-          minutes: 45,
-          status: "SAVED",
-          description: "- task 2\n- task 3",
-          projectId: "p1",
-        },
-      ])
-    );
-
-    const result = await provider.updateTimeEntry("emp-1", "agile-1", {
-      minutes: 45, // was 75, removed 30-min session
-      description: "- task 2\n- task 3", // "task 1" removed
-    });
-
-    const body = JSON.parse(mockFetch.mock.calls[0][1].body);
-    expect(body[0].minutes).toBe(45);
-    expect(body[0].description).toBe("- task 2\n- task 3");
-    expect(result.minutes).toBe(45);
-  });
-
-  it("DELETEs entire entry when last session is removed", async () => {
-    mockFetch.mockResolvedValueOnce(jsonResponse([{ id: "agile-1" }]));
-
-    await provider.deleteTimeEntry(["agile-1"]);
-
-    expect(mockFetch.mock.calls[0][0]).toContain("ids=agile-1");
-    expect(mockFetch.mock.calls[0][1].method).toBe("DELETE");
   });
 });
 
@@ -571,6 +513,96 @@ describe("Read (getTimeEntries)", () => {
 
     // Should have exactly 1 entry, not 2
     expect(entries).toHaveLength(1);
-    expect(entries[0].minutes).toBe(60);
+    expect(entries[0]?.minutes).toBe(60);
+  });
+
+  it("fetches a summary for every month the window touches", async () => {
+    // A ±30-day window spans three calendar months. Fetching only the first and
+    // last silently skipped the middle one — for a window centred on Aug 13
+    // that meant August itself was never requested.
+    routeFetch({});
+
+    await provider.getTimeEntries("emp-1", "2026-07-14", "2026-09-12");
+
+    const summaryMonths = fetchedUrls()
+      .filter((url) => url.includes("/v1/timesheets/emp-1/summary"))
+      .map((url) => new URL(url).searchParams.get("month"));
+
+    expect(summaryMonths).toEqual(["2026-07-01", "2026-08-01", "2026-09-01"]);
+  });
+
+  it("returns entries in the window even when they were last updated before it", async () => {
+    // Vacation for Aug 3-7 booked months in advance. /updated filters on
+    // updatedAt, so it cannot see these; the read must query by work date.
+    const vacation = ["03", "04", "05", "06", "07"].map((day, i) => ({
+      id: `vac-${i}`,
+      date: `2026-08-${day}`,
+      minutes: 480,
+      status: "APPROVED",
+      description: "",
+      projectId: "abs-1",
+      projectName: "Qte Vacation",
+    }));
+    routeFetch({ dateRange: vacation, updated: [], summaryByMonth: {} });
+
+    const entries = await provider.getTimeEntries("emp-1", "2026-07-14", "2026-09-12");
+
+    const vacationMinutes = entries
+      .filter((e) => e.date >= "2026-08-03" && e.date <= "2026-08-07")
+      .reduce((sum, e) => sum + e.minutes, 0);
+    expect(vacationMinutes).toBe(2400); // 5 × 8h
+  });
+
+  it("queries startDate inclusive and endDate exclusive, keeping the final day", async () => {
+    routeFetch({
+      dateRange: [
+        {
+          id: "e-last",
+          date: "2026-08-31",
+          minutes: 60,
+          status: "SAVED",
+          description: "last day",
+          projectId: "p1",
+          projectName: "Fokus",
+        },
+      ],
+    });
+
+    const entries = await provider.getTimeEntries("emp-1", "2026-08-01", "2026-08-31");
+
+    const primary = fetchedUrls().find((url) => url.includes("/v1/time_entry/employee/id/emp-1?"));
+    expect(primary).toBeDefined();
+    const params = new URL(primary as string).searchParams;
+    expect(params.get("startDate")).toBe("2026-08-01");
+    expect(params.get("endDate")).toBe("2026-09-01"); // exclusive per the API spec
+
+    expect(entries.find((e) => e.id === "e-last")).toBeDefined();
+  });
+
+  it("falls back to /updated when the date-range read fails", async () => {
+    routeFetch({
+      dateRangeStatus: 500,
+      updated: [
+        {
+          id: "e1",
+          date: "2026-08-05",
+          minutes: 480,
+          status: "SAVED",
+          description: "work",
+          projectId: "p1",
+          projectName: "Fokus",
+        },
+      ],
+    });
+
+    const entries = await provider.getTimeEntries("emp-1", "2026-07-14", "2026-09-12");
+    expect(entries.find((e) => e.id === "e1")?.minutes).toBe(480);
+
+    // The fallback needs a wide lookback, otherwise it reintroduces the very
+    // gap it is standing in for.
+    const updatedUrl = fetchedUrls().find((url) => url.includes("/updated"));
+    expect(updatedUrl).toBeDefined();
+    const updatedAfter = new URL(updatedUrl as string).searchParams.get("updatedAfter") as string;
+    expect(Date.parse(updatedAfter)).toBeLessThan(Date.parse("2025-07-01T00:00:00Z"));
   });
 });

@@ -1,11 +1,13 @@
 import { describe, it, expect } from "vitest";
+
+import type { Project, TimeEntry } from "../../api/types";
 import {
   DEFAULT_ASSIST_SETTINGS,
   ENTRIES_SCHEMA,
   TIMER_SCHEMA,
   allowedTools,
-  appendToDescription,
   applyAdditions,
+  timerAdditionLines,
   buildEntriesPrompt,
   descriptionItems,
   draftAdditions,
@@ -19,10 +21,11 @@ import {
   parseRunOutput,
   parseTimerResult,
   selectEditableEntries,
+  type Drafts,
+  type EntryDraft,
   type PromptEntry,
   type TimerPromptInput,
 } from "../claude-assist";
-import type { Project, TimeEntry } from "../../api/types";
 
 const timerInput: TimerPromptInput = {
   customerName: "DHL",
@@ -59,7 +62,8 @@ describe("allowlist", () => {
   });
 
   it("contains only read-only tools", () => {
-    for (const tool of defaultAllowedTools()) expect(isReadOnlyTool(tool), tool).toBe(true);
+    const notReadOnly = defaultAllowedTools().filter((tool) => !isReadOnlyTool(tool));
+    expect(notReadOnly).toEqual([]);
   });
 
   it("adds the user's extra tools without duplicates", () => {
@@ -236,20 +240,6 @@ describe("parseTimerResult", () => {
   });
 });
 
-describe("appendToDescription", () => {
-  it("keeps the existing text and appends the addition", () => {
-    expect(appendToDescription("Release planning", "Weekly sync")).toBe(
-      "Release planning; Weekly sync"
-    );
-    expect(appendToDescription("Release planning;", " ; Weekly sync ")).toBe(
-      "Release planning; Weekly sync"
-    );
-    expect(appendToDescription("", "Weekly sync")).toBe("Weekly sync");
-    expect(appendToDescription("Keep", "   ")).toBe("Keep");
-    expect(appendToDescription("x".repeat(490), "y".repeat(50))).toHaveLength(500);
-  });
-});
-
 describe("parseEntriesResult", () => {
   const entries = [
     { id: "a", description: "- Release planning\n- Bug fixes" },
@@ -293,7 +283,14 @@ describe("parseEntriesResult", () => {
       entries
     );
     expect(result).toHaveLength(1);
-    expect(result[0].add).toEqual(["1", "2", "3", "4", "5"]);
+    expect(result[0]?.add).toEqual(["1", "2", "3", "4", "5"]);
+  });
+});
+
+describe("timerAdditionLines", () => {
+  it("splits a timer suggestion into description lines", () => {
+    expect(timerAdditionLines("Weekly sync; Deploy ")).toEqual(["Weekly sync", "Deploy"]);
+    expect(timerAdditionLines(" ; ")).toEqual([]);
   });
 });
 
@@ -306,6 +303,12 @@ describe("applyAdditions", () => {
   });
 });
 
+function draftFor(drafts: Drafts, entryId: string): EntryDraft {
+  const draft = drafts[entryId];
+  if (!draft) throw new Error(`No draft for ${entryId}`);
+  return draft;
+}
+
 describe("drafts", () => {
   const suggestions = [
     { entryId: "a", add: ["Weekly sync", "Deploy"], sources: ["Meeting"] },
@@ -314,15 +317,15 @@ describe("drafts", () => {
 
   it("start selected with Claude's lines", () => {
     const drafts = draftsFromSuggestions(suggestions);
-    expect(drafts.a).toEqual({
+    expect(drafts["a"]).toEqual({
       entryId: "a",
       lines: ["Weekly sync", "Deploy"],
       selected: true,
       sources: ["Meeting"],
     });
     // Editing a draft doesn't touch the suggestion
-    drafts.a.lines[0] = "Edited";
-    expect(suggestions[0].add[0]).toBe("Weekly sync");
+    draftFor(drafts, "a").lines[0] = "Edited";
+    expect(suggestions[0]?.add[0]).toBe("Weekly sync");
   });
 
   it("add only edited, non-empty lines that aren't there yet", () => {
@@ -340,15 +343,15 @@ describe("drafts", () => {
 
   it("collect changes for selected drafts only", () => {
     const drafts = draftsFromSuggestions(suggestions);
-    drafts.b.selected = false;
-    drafts.a.lines = ["Weekly sync", ""];
+    draftFor(drafts, "b").selected = false;
+    draftFor(drafts, "a").lines = ["Weekly sync", ""];
     const entries = [
       { id: "a", description: "- Release planning" },
       { id: "b", description: "" },
       { id: "c", description: "" },
     ];
     expect(pendingChanges(drafts, entries)).toEqual([{ entryId: "a", add: ["Weekly sync"] }]);
-    drafts.a.lines = ["release planning"];
+    draftFor(drafts, "a").lines = ["release planning"];
     expect(pendingChanges(drafts, entries)).toEqual([]);
   });
 

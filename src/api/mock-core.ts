@@ -1,6 +1,7 @@
+import { allocationDaysFromOpenings } from "../utils/allocation-days";
+import { getTimesheetPeriod } from "../utils/week";
 import type { ApiProvider } from "./provider";
 import type { Allocation, Employee, Project, Task, TimeEntry } from "./types";
-import { mergeDescriptions } from "./agileday";
 
 export const MOCK_PROJECTS: Project[] = [
   { id: "p1", name: "Fokus", customerName: "QTE", color: "#E5B80B", projectType: "INTERNAL" },
@@ -14,6 +15,11 @@ export const MOCK_PROJECTS: Project[] = [
   },
   { id: "p4", name: "KBV", customerName: "KBV", color: "#374151", projectType: "EXTERNAL" },
   { id: "p5", name: "QTE - möten", customerName: "QTE", color: "#7A59FC", projectType: "INTERNAL" },
+];
+
+export const MOCK_ABSENCE_PROJECTS: Project[] = [
+  { id: "a1", name: "Vacation", color: "#10B981", projectType: "ABSENCE" },
+  { id: "a2", name: "Sick leave", color: "#EF4444", projectType: "ABSENCE" },
 ];
 
 export const MOCK_TASKS: Record<string, Task[]> = {
@@ -32,7 +38,27 @@ export const MOCK_TASKS: Record<string, Task[]> = {
   ],
   p4: [{ id: "t8", projectId: "p4", name: "Operations", billable: true, active: true }],
   p5: [{ id: "t9", projectId: "p5", name: "Internal", billable: false, active: true }],
+  a1: [{ id: "t10", projectId: "a1", name: "Vacation", billable: false, active: true }],
+  a2: [{ id: "t11", projectId: "a2", name: "Sick leave", billable: false, active: true }],
 };
+
+/**
+ * A tenant-level "(global default)" task. In real AgileDay tenants this is a
+ * catalogue row with `projectId: null` and `defaultTemplate: true`, offered on
+ * every project — it is the only way to log time against the 15% of projects
+ * that own no tasks. Pass it to `createMockProvider` to model such a tenant;
+ * omit it to model one without global defaults.
+ */
+export const MOCK_GLOBAL_DEFAULT_TASKS: Task[] = [
+  {
+    id: "global-dev",
+    projectId: "",
+    name: "Development",
+    billable: true,
+    active: true,
+    defaultTemplate: true,
+  },
+];
 
 export const MOCK_EMPLOYEE: Employee = {
   id: "emp1",
@@ -73,19 +99,33 @@ export function createMockProvider(
   projects: Project[],
   tasks: Record<string, Task[]>,
   employee: Employee,
-  allocations: Allocation[] = MOCK_ALLOCATIONS
+  allocations: Allocation[] = MOCK_ALLOCATIONS,
+  absenceProjects: Project[] = MOCK_ABSENCE_PROJECTS,
+  /** Tenant-level global defaults, appended to every project's task list. */
+  globalDefaultTasks: Task[] = []
 ): ApiProvider {
   return {
-    async getCurrentEmployee() {
-      return employee;
+    getCurrentEmployee() {
+      return Promise.resolve(employee);
     },
 
-    async getProjects() {
-      return projects;
+    getProjects() {
+      return Promise.resolve(projects);
     },
 
-    async getTasks(projectId: string) {
-      return tasks[projectId] ?? [];
+    getAbsenceProjects() {
+      return Promise.resolve(absenceProjects);
+    },
+
+    getTasks(projectId: string) {
+      const own = tasks[projectId] ?? [];
+      const ownIds = new Set(own.map((t) => t.id));
+      // Mirrors the real provider: globals are appended, never substituted, and
+      // are scoped to the project being asked about.
+      const extras = globalDefaultTasks
+        .filter((t) => !ownIds.has(t.id))
+        .map((t) => ({ ...t, projectId }));
+      return Promise.resolve([...own, ...extras]);
     },
 
     async getTimeEntries(_employeeId: string, startDate: string, endDate: string) {
@@ -95,21 +135,18 @@ export function createMockProvider(
 
     async createTimeEntry(_employeeId: string, entry) {
       const entries = await store.getEntries();
-      const desc = entry.description ?? "";
 
-      // Match by project+task+date (grouped mode — always active)
+      // App is source of truth: if entry exists for this (project, task, date),
+      // overwrite with app's full state. Otherwise create new.
       const match = entries.find(
         (e) =>
           e.projectId === entry.projectId &&
           e.date === entry.date &&
-          (e.taskId ?? "") === (entry.taskId ?? "") &&
-          e.status === "SAVED"
+          (e.taskId ?? "") === (entry.taskId ?? "")
       );
       if (match) {
-        match.minutes += entry.minutes;
-        if (desc) {
-          match.description = mergeDescriptions(match.description, desc);
-        }
+        match.minutes = entry.minutes;
+        match.description = entry.description;
         await store.setEntries(entries);
         return { ...match };
       }
@@ -127,10 +164,12 @@ export function createMockProvider(
     async updateTimeEntry(_employeeId: string, id: string, updates) {
       const entries = await store.getEntries();
       const index = entries.findIndex((e) => e.id === id);
-      if (index === -1) throw new Error(`Entry ${id} not found`);
-      entries[index] = { ...entries[index], ...updates };
+      const existing = entries[index];
+      if (!existing) throw new Error(`Entry ${id} not found`);
+      const updated = { ...existing, ...updates };
+      entries[index] = updated;
       await store.setEntries(entries);
-      return entries[index];
+      return updated;
     },
 
     async deleteTimeEntry(ids: string[]) {
@@ -143,28 +182,48 @@ export function createMockProvider(
       const results: typeof entries = [];
       for (const u of updates) {
         const index = entries.findIndex((e) => e.id === u.id);
-        if (index === -1) throw new Error(`Entry ${u.id} not found`);
-        entries[index] = { ...entries[index], ...u };
-        results.push(entries[index]);
+        const existing = entries[index];
+        if (!existing) throw new Error(`Entry ${u.id} not found`);
+        const updated = { ...existing, ...u };
+        entries[index] = updated;
+        results.push(updated);
       }
       await store.setEntries(entries);
       return results;
     },
 
-    async getAllocations(_employeeId: string) {
-      return allocations;
+    async submitTimesheet(_employeeId: string, weekStart: string, month: string) {
+      const entries = await store.getEntries();
+      for (const e of entries) {
+        const p = getTimesheetPeriod(e.date);
+        if (p.weekStart === weekStart && p.month === month) e.status = "SUBMITTED";
+      }
+      await store.setEntries(entries);
     },
 
-    async getMyProjects(_employeeId: string) {
-      return projects.map((p) => ({
-        id: p.id,
-        projectType: p.projectType,
-        openingId: `opening-${p.id}`,
-      }));
+    getAllocations(_employeeId: string) {
+      return Promise.resolve(allocations);
     },
 
-    async getHolidays(_countryCode: string, _startDate: string, _endDate: string) {
-      return [];
+    getAllocationDays(_employeeId: string, startDate: string, endDateExclusive: string) {
+      const noHolidays = new Set<string>();
+      const days = allocationDaysFromOpenings(allocations, startDate, endDateExclusive, noHolidays);
+      return Promise.resolve(days);
+    },
+
+    getMyProjects(_employeeId: string) {
+      return Promise.resolve(
+        projects.map((p) => ({
+          id: p.id,
+          name: p.name,
+          ...(p.projectType ? { projectType: p.projectType } : {}),
+          openingId: `opening-${p.id}`,
+        }))
+      );
+    },
+
+    getHolidays(_countryCode: string, _startDate: string, _endDate: string) {
+      return Promise.resolve([]);
     },
   };
 }

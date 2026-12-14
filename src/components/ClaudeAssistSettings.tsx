@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+
 import { useApp } from "../store/context";
 import { INTERVAL_OPTIONS, isReadOnlyTool, type AssistModel } from "../utils/claude-assist";
 import { ClaudeIcon, Spinner } from "./ClaudeIcon";
@@ -21,14 +22,18 @@ function timeAgo(at: number): string {
   return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-/** Settings → Integrations: the Claude assistant that writes descriptions in the background. */
+/** Settings → Claude: the Claude assistant that writes descriptions in the background. */
 export function ClaudeAssistSettings() {
   const { claude } = useApp();
   const { settings, install, lastRun } = claude;
   const [instructions, setInstructions] = useState(settings.customInstructions);
   const [saved, setSaved] = useState(false);
-
-  useEffect(() => setInstructions(settings.customInstructions), [settings.customInstructions]);
+  // Take over saved instructions when they change elsewhere (e.g. loaded at startup)
+  const [syncedFrom, setSyncedFrom] = useState(settings.customInstructions);
+  if (syncedFrom !== settings.customInstructions) {
+    setSyncedFrom(settings.customInstructions);
+    setInstructions(settings.customInstructions);
+  }
 
   useEffect(() => {
     if (install.state === "unknown") void claude.checkInstall();
@@ -38,16 +43,18 @@ export function ClaudeAssistSettings() {
     if (instructions === settings.customInstructions) return;
     await claude.updateSettings({ customInstructions: instructions });
     setSaved(true);
-    setTimeout(() => setSaved(false), 1500);
+    setTimeout(() => {
+      setSaved(false);
+    }, 1500);
   }
 
   const kindLabel = { timer: "Timer", day: "Today", week: "This week" } as const;
 
   return (
-    <div className="bg-bg-card rounded-xl p-4 border border-border space-y-3">
+    <div className="space-y-3 rounded-xl border border-border bg-bg-card p-4">
       <div className="flex items-center gap-2">
-        <ClaudeIcon className="w-4 h-4 text-primary" />
-        <span className="text-sm font-medium text-text flex-1">Claude assistant</span>
+        <ClaudeIcon className="h-4 w-4 text-primary" />
+        <span className="flex-1 text-sm font-medium text-text">Claude assistant</span>
       </div>
       <p className="text-xs text-text-muted">
         Adds to your descriptions from each customer&apos;s meetings and Linear/ClickUp tasks, using
@@ -59,22 +66,20 @@ export function ClaudeAssistSettings() {
       <div className="flex items-center gap-2 text-xs">
         {install.state === "checking" || install.state === "unknown" ? (
           <>
-            <Spinner className="w-3 h-3 text-text-muted" />
+            <Spinner className="h-3 w-3 text-text-muted" />
             <span className="text-text-muted">Looking for Claude Code…</span>
           </>
         ) : install.state === "found" ? (
-          <span className="text-emerald-700 flex-1 truncate" title={install.path}>
+          <span className="flex-1 truncate text-emerald-700" title={install.path}>
             ✓ {install.version}
           </span>
         ) : (
-          <span className="text-danger flex-1">
-            {install.state === "missing" ? install.error : null}
-          </span>
+          <span className="flex-1 text-danger">{"error" in install ? install.error : null}</span>
         )}
         {(install.state === "found" || install.state === "missing") && (
           <button
             onClick={() => void claude.checkInstall(true)}
-            className="text-[10px] text-primary hover:text-primary-dark shrink-0"
+            className="shrink-0 text-[10px] text-primary hover:text-primary-dark"
           >
             Check again
           </button>
@@ -93,7 +98,7 @@ export function ClaudeAssistSettings() {
           value={settings.intervalMinutes}
           onChange={(e) => void claude.updateSettings({ intervalMinutes: Number(e.target.value) })}
           disabled={!settings.autoTimer}
-          className="text-xs bg-bg border border-border rounded-lg px-1.5 py-1 disabled:opacity-50"
+          className="rounded-lg border border-border bg-bg px-1.5 py-1 text-xs disabled:opacity-50"
         >
           {INTERVAL_OPTIONS.map((m) => (
             <option key={m} value={m}>
@@ -105,19 +110,19 @@ export function ClaudeAssistSettings() {
           role="switch"
           aria-checked={settings.autoTimer}
           onClick={() => void claude.updateSettings({ autoTimer: !settings.autoTimer })}
-          className={`relative w-10 h-6 rounded-full shrink-0 transition-colors ${
+          className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${
             settings.autoTimer ? "bg-primary" : "bg-border"
           }`}
         >
           <span
-            className={`absolute top-1 left-1 w-4 h-4 rounded-full bg-white shadow transition-transform ${
+            className={`absolute top-1 left-1 h-4 w-4 rounded-full bg-white shadow transition-transform ${
               settings.autoTimer ? "translate-x-4" : ""
             }`}
           />
         </button>
       </div>
       {settings.autoTimer && claude.nextTimerRunAt !== null && !claude.busy && (
-        <p className="text-[10px] text-text-muted -mt-2">
+        <p className="-mt-2 text-[10px] text-text-muted">
           Next check at{" "}
           {new Date(claude.nextTimerRunAt).toLocaleTimeString([], {
             hour: "2-digit",
@@ -129,11 +134,11 @@ export function ClaudeAssistSettings() {
 
       {/* Model */}
       <div className="flex items-center gap-3">
-        <span className="text-xs font-medium text-text flex-1">Model</span>
+        <span className="flex-1 text-xs font-medium text-text">Model</span>
         <select
           value={settings.model}
           onChange={(e) => void claude.updateSettings({ model: e.target.value as AssistModel })}
-          className="text-xs bg-bg border border-border rounded-lg px-1.5 py-1"
+          className="rounded-lg border border-border bg-bg px-1.5 py-1 text-xs"
         >
           {MODELS.map((m) => (
             <option key={m.id} value={m.id}>
@@ -145,28 +150,30 @@ export function ClaudeAssistSettings() {
 
       {/* Custom instructions */}
       <div>
-        <div className="flex items-center justify-between mb-1">
+        <div className="mb-1 flex items-center justify-between">
           <span className="text-xs font-medium text-text">Your instructions</span>
           {saved && <span className="text-[10px] text-emerald-700">Saved</span>}
         </div>
-        <p className="text-[10px] text-text-muted mb-1.5">
+        <p className="mb-1.5 text-[10px] text-text-muted">
           Used for every suggestion, and by Claude Code when the local API is on. Tell it your
           language, style, and which Linear teams or ClickUp spaces belong to which customer.
         </p>
         <textarea
           value={instructions}
-          onChange={(e) => setInstructions(e.target.value)}
+          onChange={(e) => {
+            setInstructions(e.target.value);
+          }}
           onBlur={() => void saveInstructions()}
           placeholder={INSTRUCTIONS_PLACEHOLDER}
           rows={4}
           maxLength={1000}
-          className="w-full px-3 py-2 text-xs bg-bg border border-border rounded-lg text-text focus:outline-none focus:ring-2 focus:ring-primary/30 resize-y"
+          className="w-full resize-y rounded-lg border border-border bg-bg px-3 py-2 text-xs text-text focus:ring-2 focus:ring-primary/30 focus:outline-none"
         />
       </div>
 
       {/* Last run */}
       {lastRun && (
-        <div className="text-[10px] text-text-muted border-t border-border pt-2 space-y-1">
+        <div className="space-y-1 border-t border-border pt-2 text-[10px] text-text-muted">
           <div>
             Last run: {kindLabel[lastRun.kind]} · {timeAgo(lastRun.at)} · {lastRun.summary}
             {lastRun.costUsd != null && ` · $${lastRun.costUsd.toFixed(2)}`}
@@ -185,7 +192,7 @@ export function ClaudeAssistSettings() {
                   {isReadOnlyTool(tool) ? (
                     <button
                       onClick={() => void claude.allowTool(tool)}
-                      className="text-primary hover:text-primary-dark shrink-0"
+                      className="shrink-0 text-primary hover:text-primary-dark"
                     >
                       Allow
                     </button>
@@ -216,7 +223,7 @@ export function ClaudeAssistSettings() {
                       extraAllowedTools: settings.extraAllowedTools.filter((t) => t !== tool),
                     })
                   }
-                  className="text-danger shrink-0"
+                  className="shrink-0 text-danger"
                 >
                   Remove
                 </button>

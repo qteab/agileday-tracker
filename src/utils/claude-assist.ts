@@ -1,11 +1,11 @@
+import type { Project, TimeEntry } from "../api/types";
 /**
  * Claude assistant: writes time entry descriptions from the customer's meetings
  * and Linear/ClickUp tasks by running Claude Code headless (see
  * `src-tauri/src/claude_runner.rs`). This file holds the pure parts: prompts,
  * output schemas, result parsing, the schedule and the tool allowlist.
  */
-import { mergeDescriptions } from "../api/agileday";
-import type { Project, TimeEntry } from "../api/types";
+import { mergeDescriptions } from "./descriptions";
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -122,8 +122,8 @@ export function isReadOnlyTool(name: string): boolean {
   const verb = tool
     .replace(/^clickup_/, "")
     .split("_")[0]
-    .toLowerCase();
-  return READ_ONLY_VERBS.includes(verb) || tool === "whoami";
+    ?.toLowerCase();
+  return (verb !== undefined && READ_ONLY_VERBS.includes(verb)) || tool === "whoami";
 }
 
 // ---------------------------------------------------------------------------
@@ -318,7 +318,7 @@ export function parseRunOutput(raw: string): RunOutput {
       deniedTools: [],
     };
   }
-  const denials = Array.isArray(parsed.permission_denials) ? parsed.permission_denials : [];
+  const denials = Array.isArray(parsed["permission_denials"]) ? parsed["permission_denials"] : [];
   const deniedTools = [
     ...new Set(
       denials
@@ -326,23 +326,23 @@ export function parseRunOutput(raw: string): RunOutput {
           typeof d === "string"
             ? d
             : d && typeof d === "object"
-              ? ((d as Record<string, unknown>).tool_name ??
-                (d as Record<string, unknown>).toolName)
+              ? ((d as Record<string, unknown>)["tool_name"] ??
+                (d as Record<string, unknown>)["toolName"])
               : undefined
         )
         .filter((n): n is string => typeof n === "string" && n.length > 0)
     ),
   ];
-  const isError = parsed.is_error === true || parsed.subtype !== "success";
-  const structured = parsed.structured_output ?? null;
+  const isError = parsed["is_error"] === true || parsed["subtype"] !== "success";
+  const structured = parsed["structured_output"] ?? null;
   let error: string | null = null;
   if (isError) {
-    const subtype = typeof parsed.subtype === "string" ? parsed.subtype : "error";
+    const subtype = typeof parsed["subtype"] === "string" ? parsed["subtype"] : "error";
     error =
       subtype === "error_max_budget_usd"
         ? "Stopped at the spending cap for one run"
-        : typeof parsed.result === "string" && parsed.result
-          ? parsed.result
+        : typeof parsed["result"] === "string" && parsed["result"]
+          ? parsed["result"]
           : `Claude Code stopped (${subtype})`;
   } else if (structured === null) {
     error = "Claude didn't return a structured answer";
@@ -351,12 +351,11 @@ export function parseRunOutput(raw: string): RunOutput {
     structured,
     isError: isError || structured === null,
     error,
-    costUsd: typeof parsed.total_cost_usd === "number" ? parsed.total_cost_usd : null,
+    costUsd: typeof parsed["total_cost_usd"] === "number" ? parsed["total_cost_usd"] : null,
     deniedTools,
   };
 }
 
-const MAX_TIMER_DESCRIPTION = 500;
 const MAX_ITEM_CHARS = 200;
 const MAX_ITEMS_PER_ENTRY = 5;
 
@@ -395,9 +394,9 @@ export function parseTimerResult(
 ): TimerSuggestion | null {
   if (!structured || typeof structured !== "object") return null;
   const r = structured as Record<string, unknown>;
-  if (!Array.isArray(r.add)) return null;
+  if (!Array.isArray(r["add"])) return null;
   const items: string[] = [];
-  for (const raw of r.add) {
+  for (const raw of r["add"]) {
     if (typeof raw !== "string") continue;
     const item = oneLine(raw)
       .replace(/^[-•*]\s*/, "")
@@ -408,19 +407,15 @@ export function parseTimerResult(
     if (items.length < MAX_TIMER_ITEMS) items.push(item);
   }
   if (items.length === 0) return null;
-  return { addition: items.join(TIMER_ITEM_SEPARATOR), sources: cleanSources(r.sources) };
+  return { addition: items.join(TIMER_ITEM_SEPARATOR), sources: cleanSources(r["sources"]) };
 }
 
-/**
- * The timer description with `addition` appended. The existing text is kept
- * as it is; the result is capped at the API's 500 characters.
- */
-export function appendToDescription(current: string, addition: string): string {
-  const base = oneLine(current);
-  const extra = oneLine(addition).replace(/^[;,]\s*/, "");
-  if (!extra) return base;
-  const joined = base ? `${base.replace(/[;,]$/, "")}${TIMER_ITEM_SEPARATOR}${extra}` : extra;
-  return joined.slice(0, MAX_TIMER_DESCRIPTION);
+/** A timer suggestion as separate description lines for the running entry. */
+export function timerAdditionLines(addition: string): string[] {
+  return addition
+    .split(TIMER_ITEM_SEPARATOR.trim())
+    .map((item) => oneLine(item))
+    .filter(Boolean);
 }
 
 export interface EntrySuggestion {
@@ -439,19 +434,19 @@ export function parseEntriesResult(
   entries: Pick<TimeEntry, "id" | "description">[]
 ): EntrySuggestion[] {
   if (!structured || typeof structured !== "object") return [];
-  const raw = (structured as Record<string, unknown>).suggestions;
+  const raw = (structured as Record<string, unknown>)["suggestions"];
   if (!Array.isArray(raw)) return [];
   const byId = new Map(entries.map((e) => [e.id, e]));
   const result = new Map<string, EntrySuggestion>();
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const s = item as Record<string, unknown>;
-    const entry = typeof s.entryId === "string" ? byId.get(s.entryId) : undefined;
-    if (!entry || !Array.isArray(s.add)) continue;
+    const entry = typeof s["entryId"] === "string" ? byId.get(s["entryId"]) : undefined;
+    if (!entry || !Array.isArray(s["add"])) continue;
     const existing = new Set(entry.description.split("\n").map(normalizeItem).filter(Boolean));
     const prev = result.get(entry.id);
     const add = prev?.add ?? [];
-    for (const line of s.add) {
+    for (const line of s["add"]) {
       if (typeof line !== "string") continue;
       const cleaned = oneLine(line).replace(/^[-•*]\s*/, "");
       const key = cleaned.toLowerCase();
@@ -463,7 +458,7 @@ export function parseEntriesResult(
     result.set(entry.id, {
       entryId: entry.id,
       add,
-      sources: [...new Set([...(prev?.sources ?? []), ...cleanSources(s.sources)])],
+      sources: [...new Set([...(prev?.sources ?? []), ...cleanSources(s["sources"])])],
     });
   }
   return [...result.values()];
@@ -498,8 +493,8 @@ export type Drafts = Record<string, EntryDraft>;
 export function draftsFromSuggestions(suggestions: EntrySuggestion[]): Drafts {
   return Object.fromEntries(
     suggestions.map((s) => [
-      s.entryId,
-      { entryId: s.entryId, lines: [...s.add], selected: true, sources: s.sources },
+      s["entryId"],
+      { entryId: s["entryId"], lines: [...s["add"]], selected: true, sources: s["sources"] },
     ])
   );
 }

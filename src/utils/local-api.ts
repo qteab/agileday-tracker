@@ -20,16 +20,17 @@ export interface TimerSnapshot {
 
 export function buildTimerSnapshot(
   timer: TimerState,
+  description: string,
   projects: Project[],
   tasks: Task[]
 ): TimerSnapshot {
-  const running = timer.isRunning && timer.startTime !== null;
-  const start = running ? new Date(timer.startTime!) : null;
+  const start = timer.isRunning && timer.startTime !== null ? new Date(timer.startTime) : null;
+  const running = start !== null;
   const validStart = start !== null && Number.isFinite(start.getTime()) ? start : null;
   const project = projects.find((p) => p.id === timer.projectId);
   return {
     running,
-    description: timer.description,
+    description,
     customerName: project?.customerName ?? null,
     projectName: project?.name ?? null,
     taskName: tasks.find((t) => t.id === timer.taskId)?.name ?? null,

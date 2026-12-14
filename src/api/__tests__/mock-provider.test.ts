@@ -1,23 +1,26 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { assert, describe, it, expect, beforeEach } from "vitest";
+
 import {
   createMockProvider,
   MOCK_PROJECTS,
+  MOCK_ABSENCE_PROJECTS,
   MOCK_TASKS,
+  MOCK_GLOBAL_DEFAULT_TASKS,
   MOCK_EMPLOYEE,
   type EntryStore,
 } from "../mock-core";
-import { mergeDescriptions, removeDescription } from "../agileday";
 import type { ApiProvider } from "../provider";
 import type { TimeEntry } from "../types";
 
 function createInMemoryStore(): EntryStore {
   let entries: TimeEntry[] = [];
   return {
-    async getEntries() {
-      return [...entries];
+    getEntries() {
+      return Promise.resolve([...entries]);
     },
-    async setEntries(newEntries: TimeEntry[]) {
+    setEntries(newEntries: TimeEntry[]) {
       entries = [...newEntries];
+      return Promise.resolve();
     },
   };
 }
@@ -88,6 +91,33 @@ describe("getProjects", () => {
   });
 });
 
+describe("getAbsenceProjects", () => {
+  it("returns the seeded absence projects", async () => {
+    const absences = await provider.getAbsenceProjects();
+    expect(absences).toEqual(MOCK_ABSENCE_PROJECTS);
+    expect(absences.map((p) => p.name)).toEqual(["Vacation", "Sick leave"]);
+  });
+
+  it("tags every absence project with projectType ABSENCE", async () => {
+    const absences = await provider.getAbsenceProjects();
+    expect(absences.length).toBeGreaterThan(0);
+    for (const p of absences) {
+      expect(p.projectType).toBe("ABSENCE");
+    }
+  });
+
+  it("returns projects distinct from getProjects()", async () => {
+    const [projects, absences] = await Promise.all([
+      provider.getProjects(),
+      provider.getAbsenceProjects(),
+    ]);
+    const projectIds = new Set(projects.map((p) => p.id));
+    for (const a of absences) {
+      expect(projectIds.has(a.id)).toBe(false);
+    }
+  });
+});
+
 // --- AC-45: getTasks only returns tasks for the requested project ---
 
 describe("getTasks", () => {
@@ -111,6 +141,47 @@ describe("getTasks", () => {
   it("returns empty array for unknown project", async () => {
     const tasks = await provider.getTasks("nonexistent");
     expect(tasks).toEqual([]);
+  });
+
+  describe("in a tenant that has global default tasks", () => {
+    let withGlobals: ApiProvider;
+
+    beforeEach(() => {
+      withGlobals = createMockProvider(
+        createInMemoryStore(),
+        MOCK_PROJECTS,
+        // p9 owns no tasks — the case that makes 75 real projects untrackable.
+        { ...MOCK_TASKS, p9: [] },
+        MOCK_EMPLOYEE,
+        undefined,
+        undefined,
+        MOCK_GLOBAL_DEFAULT_TASKS
+      );
+    });
+
+    it("offers the global default on a project that owns no tasks", async () => {
+      const tasks = await withGlobals.getTasks("p9");
+
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0]).toMatchObject({
+        id: "global-dev",
+        projectId: "p9",
+        defaultTemplate: true,
+      });
+    });
+
+    it("appends the global default after a project's own tasks", async () => {
+      const tasks = await withGlobals.getTasks("p1");
+
+      expect(tasks.map((t) => t.id)).toEqual(["t1", "t2", "t3", "global-dev"]);
+      expect(tasks.every((t) => t.projectId === "p1")).toBe(true);
+    });
+
+    it("marks only the global default with defaultTemplate", async () => {
+      const tasks = await withGlobals.getTasks("p1");
+
+      expect(tasks.filter((t) => t.defaultTemplate).map((t) => t.id)).toEqual(["global-dev"]);
+    });
   });
 
   it("every task has required fields", async () => {
@@ -169,7 +240,7 @@ describe("getTimeEntries", () => {
   it("returns entries for exact single-day range", async () => {
     const entries = await provider.getTimeEntries("emp1", "2026-04-24", "2026-04-24");
     expect(entries).toHaveLength(1);
-    expect(entries[0].date).toBe("2026-04-24");
+    expect(entries[0]?.date).toBe("2026-04-24");
   });
 });
 
@@ -297,8 +368,8 @@ describe("deleteTimeEntry", () => {
 
     const entries = await store.getEntries();
     expect(entries).toHaveLength(1);
-    expect(entries[0].id).toBe(a.id);
-    expect(entries[0].description).toBe("keep");
+    expect(entries[0]?.id).toBe(a.id);
+    expect(entries[0]?.description).toBe("keep");
   });
 
   it("deletes multiple entries by IDs", async () => {
@@ -319,7 +390,7 @@ describe("deleteTimeEntry", () => {
 
     const entries = await store.getEntries();
     expect(entries).toHaveLength(1);
-    expect(entries[0].id).toBe(b.id);
+    expect(entries[0]?.id).toBe(b.id);
   });
 
   it("does not delete entries with non-matching IDs", async () => {
@@ -366,7 +437,9 @@ describe("data isolation", () => {
 
 describe("error handling", () => {
   it("updateTimeEntry throws on missing entry", async () => {
-    await expect(provider.updateTimeEntry("emp1", "bad-id", {})).rejects.toThrow();
+    await expect(provider.updateTimeEntry("emp1", "bad-id", {})).rejects.toThrow(
+      "Entry bad-id not found"
+    );
   });
 
   it("updateTimeEntry error does not corrupt store", async () => {
@@ -380,17 +453,17 @@ describe("error handling", () => {
 
     const entries = await store.getEntries();
     expect(entries).toHaveLength(1);
-    expect(entries[0].id).toBe(created.id);
-    expect(entries[0].description).toBe("test work");
+    expect(entries[0]?.id).toBe(created.id);
+    expect(entries[0]?.description).toBe("test work");
   });
 
   it("createTimeEntry with store failure propagates error", async () => {
     const failingStore: EntryStore = {
-      async getEntries() {
-        return [];
+      getEntries() {
+        return Promise.resolve([]);
       },
-      async setEntries() {
-        throw new Error("Store write failed");
+      setEntries() {
+        return Promise.reject(new Error("Store write failed"));
       },
     };
     const failProvider = createMockProvider(failingStore, MOCK_PROJECTS, MOCK_TASKS, MOCK_EMPLOYEE);
@@ -402,11 +475,11 @@ describe("error handling", () => {
 
   it("deleteTimeEntry with store failure propagates error", async () => {
     const failingStore: EntryStore = {
-      async getEntries() {
-        return [];
+      getEntries() {
+        return Promise.resolve([]);
       },
-      async setEntries() {
-        throw new Error("Store write failed");
+      setEntries() {
+        return Promise.reject(new Error("Store write failed"));
       },
     };
     const failProvider = createMockProvider(failingStore, MOCK_PROJECTS, MOCK_TASKS, MOCK_EMPLOYEE);
@@ -415,23 +488,21 @@ describe("error handling", () => {
   });
 });
 
-// --- entry grouping ---
+// --- createTimeEntry overwrite behavior ---
 
-describe("createTimeEntry grouping", () => {
-  it("merges into existing entry with same project+task+date", async () => {
-    // Seed an existing entry
+describe("createTimeEntry overwrite", () => {
+  it("overwrites existing entry with same project+task+date", async () => {
     await provider.createTimeEntry("emp1", makeEntry({ description: "task 1", taskId: "t1" }));
 
-    // Same project+task+date — should merge
     const result = await provider.createTimeEntry(
       "emp1",
-      makeEntry({ description: "task 2", taskId: "t1", minutes: 30 })
+      makeEntry({ description: "- task 1\n- task 2", taskId: "t1", minutes: 90 })
     );
 
-    expect(result.minutes).toBe(90); // 60 + 30
+    // App is source of truth — overwrites, not merges
+    expect(result.minutes).toBe(90);
     expect(result.description).toBe("- task 1\n- task 2");
 
-    // Only one entry in the store
     const entries = await store.getEntries();
     expect(entries).toHaveLength(1);
   });
@@ -447,9 +518,8 @@ describe("createTimeEntry grouping", () => {
     expect(entries).toHaveLength(1);
   });
 
-  it("does not merge across different tasks", async () => {
+  it("does not match across different tasks", async () => {
     await provider.createTimeEntry("emp1", makeEntry({ description: "task 1", taskId: "t1" }));
-
     await provider.createTimeEntry(
       "emp1",
       makeEntry({ description: "task 2", taskId: "t2", minutes: 30 })
@@ -457,182 +527,6 @@ describe("createTimeEntry grouping", () => {
 
     const entries = await store.getEntries();
     expect(entries).toHaveLength(2);
-  });
-
-  it("deduplicates matching descriptions", async () => {
-    await provider.createTimeEntry("emp1", makeEntry({ description: "task 1", taskId: "t1" }));
-
-    const result = await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "task 1", taskId: "t1", minutes: 30 })
-    );
-
-    expect(result.minutes).toBe(90);
-    expect(result.description).toBe("task 1"); // not duplicated, original kept as-is
-  });
-
-  it("matches entries without taskId (both undefined)", async () => {
-    await provider.createTimeEntry("emp1", makeEntry({ description: "task 1" })); // no taskId
-
-    const result = await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "task 2", minutes: 30 }) // no taskId
-    );
-
-    expect(result.minutes).toBe(90); // 60 + 30
-    expect(result.description).toBe("- task 1\n- task 2");
-
-    const entries = await store.getEntries();
-    expect(entries).toHaveLength(1);
-  });
-
-  it("does not change description when incoming is empty", async () => {
-    await provider.createTimeEntry("emp1", makeEntry({ description: "task 1", taskId: "t1" }));
-
-    const result = await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "", taskId: "t1", minutes: 15 })
-    );
-
-    expect(result.minutes).toBe(75);
-    expect(result.description).toBe("task 1"); // unchanged
-  });
-});
-
-// --- Grouped mode: delete and edit scenarios ---
-// These simulate the same logic as EntryEditModal's handleDelete / handleSave,
-// exercising the full provider round-trip.
-
-describe("grouped mode: delete session from grouped entry", () => {
-  it("subtracts minutes and removes description when deleting one session", async () => {
-    // Create a grouped entry with two descriptions
-    await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "task 1", taskId: "t1", minutes: 30 })
-    );
-    const grouped = await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "task 2", taskId: "t1", minutes: 45 })
-    );
-
-    expect(grouped.minutes).toBe(75);
-    expect(grouped.description).toBe("- task 1\n- task 2");
-
-    // Simulate deleting the "task 1" session (30 min) — mirrors EntryEditModal.handleDelete
-    const remainingMinutes = 45; // only "task 2" remains
-    const updatedDesc = removeDescription(grouped.description, "task 1");
-
-    const updated = await provider.updateTimeEntry("emp1", grouped.id, {
-      minutes: remainingMinutes,
-      description: updatedDesc,
-    });
-
-    expect(updated.minutes).toBe(45);
-    expect(updated.description).toBe("- task 2");
-  });
-
-  it("deletes entire entry when last session is removed", async () => {
-    const entry = await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "only task", taskId: "t1", minutes: 30 })
-    );
-
-    // Simulate deleting the only session — should delete the whole entry
-    await provider.deleteTimeEntry([entry.id]);
-
-    const entries = await store.getEntries();
-    expect(entries).toHaveLength(0);
-  });
-
-  it("handles deleting session with empty description from grouped entry", async () => {
-    await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "task 1", taskId: "t1", minutes: 30 })
-    );
-    const grouped = await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "", taskId: "t1", minutes: 15 })
-    );
-
-    // Delete the empty-description session — description stays as original
-    // (removeDescription with empty toRemove is a no-op)
-    const updatedDesc = removeDescription(grouped.description, "");
-    const updated = await provider.updateTimeEntry("emp1", grouped.id, {
-      minutes: 30,
-      description: updatedDesc,
-    });
-
-    expect(updated.minutes).toBe(30);
-    expect(updated.description).toBe("task 1"); // original single-line format preserved
-  });
-});
-
-describe("grouped mode: edit session in grouped entry", () => {
-  it("swaps description when editing a session", async () => {
-    await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "old name", taskId: "t1", minutes: 30 })
-    );
-    const grouped = await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "other task", taskId: "t1", minutes: 45 })
-    );
-
-    expect(grouped.description).toBe("- old name\n- other task");
-
-    // Simulate editing "old name" → "new name" — mirrors EntryEditModal.handleSave
-    const afterRemove = removeDescription(grouped.description, "old name");
-    const newDesc = mergeDescriptions(afterRemove, "new name");
-
-    const updated = await provider.updateTimeEntry("emp1", grouped.id, {
-      description: newDesc,
-      minutes: grouped.minutes, // no time change
-    });
-
-    expect(updated.description).toBe("- other task\n- new name");
-    expect(updated.minutes).toBe(75);
-  });
-
-  it("updates minutes when editing duration of one session", async () => {
-    await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "task 1", taskId: "t1", minutes: 30 })
-    );
-    const grouped = await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "task 2", taskId: "t1", minutes: 45 })
-    );
-
-    expect(grouped.minutes).toBe(75);
-
-    // Simulate changing "task 1" from 30 min to 60 min
-    // New total = 60 (edited) + 45 (other) = 105
-    const updated = await provider.updateTimeEntry("emp1", grouped.id, {
-      minutes: 105,
-    });
-
-    expect(updated.minutes).toBe(105);
-    expect(updated.description).toBe("- task 1\n- task 2"); // description unchanged
-  });
-
-  it("clears description line when editing to empty", async () => {
-    await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "task 1", taskId: "t1", minutes: 30 })
-    );
-    const grouped = await provider.createTimeEntry(
-      "emp1",
-      makeEntry({ description: "task 2", taskId: "t1", minutes: 45 })
-    );
-
-    // Simulate editing "task 1" description to empty
-    const afterRemove = removeDescription(grouped.description, "task 1");
-    // Empty incoming — just use afterRemove
-    const updated = await provider.updateTimeEntry("emp1", grouped.id, {
-      description: afterRemove,
-    });
-
-    expect(updated.description).toBe("- task 2");
   });
 });
 
@@ -655,8 +549,8 @@ describe("batchUpdateEntries", () => {
     ]);
 
     expect(results).toHaveLength(2);
-    expect(results[0].minutes).toBe(120);
-    expect(results[1].minutes).toBe(90);
+    expect(results[0]?.minutes).toBe(120);
+    expect(results[1]?.minutes).toBe(90);
 
     const entries = await store.getEntries();
     expect(entries.find((e) => e.id === a.id)?.minutes).toBe(120);
@@ -681,6 +575,7 @@ describe("batchUpdateEntries", () => {
     );
 
     const [result] = await provider.batchUpdateEntries("emp1", [{ id: entry.id, minutes: 60 }]);
+    assert(result);
 
     expect(result.minutes).toBe(60);
     expect(result.description).toBe("original");

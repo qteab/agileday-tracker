@@ -1,160 +1,338 @@
-import { useState, useMemo } from "react";
-import { useApp } from "../store/context";
-import { calculateFlex, formatFlexMinutes, type FlexWeek } from "../utils/flex";
-import { saveFlexConfig, type FlexConfig } from "../store/flex-store";
-import { fmtDate } from "../utils/week";
+import { useState } from "react";
 
-function formatHM(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h}:${String(m).padStart(2, "0")}`;
+import { useLiveFlex } from "../hooks/useLiveFlex";
+import { useVacation } from "../hooks/useVacation";
+import { useApp } from "../store/context";
+import {
+  formatFlexMinutes,
+  formatHM,
+  RESET_CAP_MINUTES,
+  type FlexWeek,
+  type MonthSummary,
+} from "../utils/flex";
+import { formatVacationDays, groupVacationPeriods, type VacationResult } from "../utils/vacation";
+import { MonthProgressCard } from "./MonthProgressCard";
+import type { SettingsPage } from "./SettingsView";
+
+/** Weekly rows shown before "show all" */
+const RECENT_WEEKS = 5;
+
+const CARD_TITLE = "text-sm font-medium text-text";
+
+/** Per-period delta: neutral colour, fixed width so the totals beside it line up. */
+const DELTA_COLUMN = "w-[4.5rem] text-right text-sm font-semibold text-text tabular-nums";
+
+/** Colour is kept for balances; a negative one is flagged. */
+function deltaColor(minutes: number): string {
+  return minutes < 0 ? "text-danger" : "text-text";
 }
 
-export function FlexView() {
-  const { state, dispatch } = useApp();
-  const { flexConfig, entries, flexEntries, holidays } = state;
+function dayCount(days: number): string {
+  return `${formatVacationDays(days)} ${days === 1 ? "day" : "days"}`;
+}
 
-  const [editMode, setEditMode] = useState(!flexConfig);
-  const [startDate, setStartDate] = useState(flexConfig?.startDate ?? fmtDate(new Date()));
-  const [initialHours, setInitialHours] = useState(flexConfig?.initialHours?.toString() ?? "0");
-  const [saving, setSaving] = useState(false);
+/** First counted day (day after the stored start date), e.g. "Sep 1" */
+function flexStartLabel(startDate: string): string {
+  const d = new Date(startDate + "T12:00:00");
+  d.setDate(d.getDate() + 1);
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
 
-  const flex = useMemo(() => {
-    if (!flexConfig) return null;
-    const allEntries = flexEntries ? [...entries, ...flexEntries] : entries;
-    return calculateFlex(
-      allEntries,
-      flexConfig.startDate,
-      flexConfig.initialHours,
-      holidays,
-      new Date()
+function shortDate(date: string): string {
+  return new Date(date + "T12:00:00").toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+interface FlexViewProps {
+  onBack: () => void;
+  onOpenSettings: (page: SettingsPage) => void;
+}
+
+/** Dedicated flex view: live balance, vacation days, month progress, and weekly breakdown. */
+export function FlexView({ onBack, onOpenSettings }: FlexViewProps) {
+  const { state } = useApp();
+  const { flexConfig, vacationConfig } = state;
+  const { flex, month, lastMonth, now } = useLiveFlex();
+  const vacation = useVacation();
+  const [showAllWeeks, setShowAllWeeks] = useState(false);
+
+  // In a reset month, flex above the cap is paid out at month end
+  const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const payoutMinutes =
+    flex && flexConfig?.resetMonths?.includes(monthKey)
+      ? Math.max(0, flex.totalMinutes - RESET_CAP_MINUTES)
+      : 0;
+
+  const vacationSection =
+    vacationConfig && vacation ? (
+      <VacationCard
+        vacation={vacation}
+        onConfigure={() => {
+          onOpenSettings("vacation");
+        }}
+      />
+    ) : (
+      <button
+        onClick={() => {
+          onOpenSettings("vacation");
+        }}
+        className="w-full rounded-xl border border-dashed border-border bg-bg-card p-4 text-left transition-colors hover:bg-bg"
+      >
+        <span className="text-sm font-medium text-text">Track vacation days</span>
+        <p className="mt-1 text-xs text-text-muted">
+          Enter the balance from your latest payslip and pick the vacation project to count down
+          your remaining days.
+        </p>
+      </button>
     );
-  }, [flexConfig, entries, flexEntries, holidays]);
-
-  async function handleSave() {
-    const hours = parseFloat(initialHours);
-    if (!startDate || isNaN(hours)) return;
-
-    setSaving(true);
-    const config: FlexConfig = { startDate, initialHours: hours };
-    try {
-      await saveFlexConfig(config);
-      dispatch({ type: "SET_FLEX_CONFIG", payload: config });
-      setEditMode(false);
-    } catch {
-      dispatch({ type: "SET_ERROR", payload: "Failed to save flex config" });
-    } finally {
-      setSaving(false);
-    }
-  }
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 py-3">
-      {/* Settings section */}
-      {editMode ? (
-        <div className="bg-bg-card rounded-xl p-4 mb-4 border border-border">
-          <h3 className="text-sm font-semibold text-text mb-3">Flex Setup</h3>
-          <div className="space-y-3">
-            <div>
-              <label className="block text-xs text-text-muted mb-1">
-                Start date (flex counts from the day after)
-              </label>
-              <input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-bg border border-border rounded-lg text-text focus:outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-text-muted mb-1">
-                Initial flex balance (hours, can be negative)
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                value={initialHours}
-                onChange={(e) => setInitialHours(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-bg border border-border rounded-lg text-text focus:outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={handleSave}
-                disabled={saving || !startDate}
-                className="flex-1 py-2 text-sm font-medium bg-primary text-white rounded-lg hover:bg-primary/90 disabled:opacity-50 transition-colors"
-              >
-                {saving ? "Saving..." : "Save"}
-              </button>
-              {flexConfig && (
-                <button
-                  onClick={() => {
-                    setStartDate(flexConfig.startDate);
-                    setInitialHours(flexConfig.initialHours.toString());
-                    setEditMode(false);
-                  }}
-                  className="px-4 py-2 text-sm text-text-muted hover:text-text transition-colors"
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="flex items-center justify-between bg-bg-card rounded-xl p-4 mb-4 border border-border">
-          <div>
-            <div className="text-xs text-text-muted">Flex balance (through yesterday)</div>
-            <div
-              className={`text-2xl font-bold tabular-nums ${
-                flex && flex.totalMinutes >= 0 ? "text-emerald-600" : "text-danger"
-              }`}
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* Header with back button */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3">
+        <button
+          onClick={onBack}
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-bg hover:text-text"
+          title="Back"
+        >
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M15 19l-7-7 7-7"
+            />
+          </svg>
+        </button>
+        <span className="flex-1 text-sm font-semibold text-text">Flex</span>
+      </div>
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        {!flexConfig && (
+          <div className="space-y-3 py-8 text-center">
+            <p className="text-sm text-text-muted">
+              Set your paycheck month and initial balance to start tracking flex.
+            </p>
+            <button
+              onClick={() => {
+                onOpenSettings("flex");
+              }}
+              className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary/90"
             >
-              {flex ? formatFlexMinutes(flex.totalMinutes) : "—"}
-            </div>
-            {flexConfig && (
-              <div className="text-xs text-text-muted mt-1">
-                Starting {formatFlexMinutes(Math.round(flexConfig.initialHours * 60))} on{" "}
-                {new Date(flexConfig.startDate + "T12:00:00").toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })}
+              Open flex settings
+            </button>
+            <div className="pt-4 text-left">{vacationSection}</div>
+          </div>
+        )}
+        {flexConfig && (
+          <>
+            {/* Live balance: big number left, today/yesterday detail right */}
+            {flex && (
+              <div className="rounded-xl border border-border bg-bg-card p-4">
+                <div className="flex items-center gap-4">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className={CARD_TITLE}>Flex balance</span>
+                      <ConfigureButton
+                        label="Flex settings"
+                        onClick={() => {
+                          onOpenSettings("flex");
+                        }}
+                      />
+                    </div>
+                    <div
+                      className={`mt-1 text-3xl font-bold tabular-nums ${
+                        flex.totalMinutes >= 0 ? "text-emerald-600" : "text-danger"
+                      }`}
+                    >
+                      {formatFlexMinutes(flex.totalMinutes)}
+                    </div>
+                    {flex.countsToday && flex.todayWorkedMinutes < flex.todayExpectedMinutes && (
+                      <div className="mt-1 text-[10px] text-text-muted">through yesterday</div>
+                    )}
+                  </div>
+                  <div className="flex-1 space-y-1 border-l border-border pl-4 text-sm">
+                    {flex.countsToday ? (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <span className="text-text-muted">Today</span>
+                          <span className="font-semibold text-text tabular-nums">
+                            {formatHM(flex.todayWorkedMinutes)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-text-muted">Expected</span>
+                          <span className="text-text tabular-nums">
+                            {formatHM(flex.todayExpectedMinutes)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-text-muted">If you stop now</span>
+                          <span className={`tabular-nums ${deltaColor(flex.endOfDayMinutes)}`}>
+                            {formatFlexMinutes(flex.endOfDayMinutes)}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-xs text-text-muted">
+                        Counting starts {flexStartLabel(flexConfig.startDate)} — hours until then
+                        are covered by your paycheck balance.
+                      </p>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
-          </div>
-          <button
-            onClick={() => setEditMode(true)}
-            className="p-2 text-text-muted hover:text-text transition-colors rounded-lg hover:bg-bg"
-            title="Edit flex settings"
-          >
-            <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"
-              />
-            </svg>
-          </button>
-        </div>
-      )}
 
-      {/* Weekly breakdown */}
-      {flex && flex.weeks.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="text-xs font-semibold text-text-muted uppercase tracking-wide px-1">
-            Weekly breakdown
-          </h3>
-          {[...flex.weeks].reverse().map((week) => (
-            <WeekRow key={week.startDate} week={week} />
+            {/* Vacation day balance */}
+            {vacationSection}
+
+            {/* This month: worked vs target */}
+            <MonthProgressCard month={month} now={now} payoutMinutes={payoutMinutes} />
+
+            {/* Last month: closed summary */}
+            {lastMonth && <LastMonthCard summary={lastMonth} />}
+
+            {/* Weekly breakdown, newest first */}
+            {flex && flex.weeks.length > 0 && (
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold tracking-wide text-text-muted uppercase">
+                  Weekly breakdown
+                </h3>
+                {[...flex.weeks]
+                  .reverse()
+                  .slice(0, showAllWeeks ? undefined : RECENT_WEEKS)
+                  .map((week) => (
+                    <WeekRow key={week.startDate} week={week} />
+                  ))}
+                {flex.weeks.length > RECENT_WEEKS && (
+                  <button
+                    onClick={() => {
+                      setShowAllWeeks((all) => !all);
+                    }}
+                    className="w-full rounded-lg py-1.5 text-xs text-text-muted transition-colors hover:bg-bg-card hover:text-text"
+                  >
+                    {showAllWeeks ? "Show recent weeks" : `Show all ${flex.weeks.length} weeks`}
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Text button next to a card title — the one way into that card's settings. */
+function ConfigureButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      title={label}
+      className="rounded-md border border-border px-1.5 py-0.5 text-[10px] font-medium text-text-muted transition-colors hover:bg-bg hover:text-text"
+    >
+      Configure
+    </button>
+  );
+}
+
+function VacationCard({
+  vacation,
+  onConfigure,
+}: {
+  vacation: VacationResult;
+  onConfigure: () => void;
+}) {
+  const periods = groupVacationPeriods(vacation.plannedEntries);
+
+  return (
+    <div className="rounded-xl border border-border bg-bg-card p-4">
+      <div className="flex items-center gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className={CARD_TITLE}>Vacation</span>
+            <ConfigureButton label="Vacation settings" onClick={onConfigure} />
+          </div>
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <span
+              className={`text-3xl font-bold tabular-nums ${
+                vacation.remainingDays >= 0 ? "text-emerald-600" : "text-danger"
+              }`}
+            >
+              {formatVacationDays(vacation.remainingDays)}
+            </span>
+            <span className="text-xs text-text-muted">
+              {vacation.remainingDays === 1 ? "day left" : "days left"}
+            </span>
+          </div>
+        </div>
+        <div className="flex-1 space-y-1 border-l border-border pl-4 text-sm">
+          <div className="flex items-center justify-between">
+            <span className="text-text-muted">Used</span>
+            <span className="text-text tabular-nums">{formatVacationDays(vacation.usedDays)}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-text-muted">Planned</span>
+            <span className="text-text tabular-nums">
+              {formatVacationDays(vacation.plannedDays)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-text-muted">After planned</span>
+            <span
+              className={`font-semibold tabular-nums ${
+                vacation.remainingAfterPlanned < 0 ? "text-danger" : "text-text"
+              }`}
+            >
+              {formatVacationDays(vacation.remainingAfterPlanned)}
+            </span>
+          </div>
+        </div>
+      </div>
+      {periods.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-3">
+          <span className={CARD_TITLE}>Upcoming</span>
+          {periods.map((p) => (
+            <span
+              key={p.start}
+              className="rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary tabular-nums"
+            >
+              {shortDate(p.start)}
+              {p.end !== p.start && ` – ${shortDate(p.end)}`}
+              {(p.end !== p.start || p.days !== 1) && ` · ${dayCount(p.days)}`}
+            </span>
           ))}
         </div>
       )}
+    </div>
+  );
+}
 
-      {!flexConfig && (
-        <div className="text-center text-sm text-text-muted py-8">
-          Set up your flex start date and initial balance above to start tracking.
+function LastMonthCard({ summary }: { summary: MonthSummary }) {
+  const monthLabel = new Date(summary.monthStart + "T12:00:00").toLocaleDateString("en-US", {
+    month: "long",
+  });
+  // What the month itself added, before any payout
+  const monthMinutes = summary.deltaMinutes + summary.resetPayoutMinutes;
+
+  return (
+    <div className="rounded-xl border border-border bg-bg-card p-4">
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className={CARD_TITLE}>Last month · {monthLabel}</h3>
+        <div className="flex items-baseline gap-3">
+          <span className="text-xs text-text-muted tabular-nums">
+            {formatHM(summary.workedMinutes)} / {formatHM(summary.expectedMinutes)}
+          </span>
+          <span className={DELTA_COLUMN}>{formatFlexMinutes(monthMinutes)}</span>
+        </div>
+      </div>
+      {summary.resetPayoutMinutes > 0 && (
+        <div className="mt-1 text-xs text-amber-500 tabular-nums">
+          {formatFlexMinutes(summary.resetPayoutMinutes)} paid out at reset, closing at{" "}
+          {formatFlexMinutes(summary.flexOutMinutes)}
         </div>
       )}
     </div>
@@ -162,38 +340,33 @@ export function FlexView() {
 }
 
 function WeekRow({ week }: { week: FlexWeek }) {
-  const isPositive = week.deltaMinutes >= 0;
+  const badge = week.isOngoing ? "open" : week.isPartial ? "partial" : null;
 
   return (
-    <div className="bg-bg-card rounded-xl p-3 border border-border">
-      <div className="flex items-center justify-between mb-1">
+    <div className="rounded-xl border border-border bg-bg-card px-3 py-2">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium text-text">{week.weekLabel}</span>
-          {week.isPartial && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-primary/10 text-primary">
-              partial
+          {badge && (
+            <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-text-muted">
+              {badge}
             </span>
           )}
         </div>
-        <span
-          className={`text-sm font-semibold tabular-nums ${
-            isPositive ? "text-emerald-600" : "text-danger"
-          }`}
-        >
-          {formatFlexMinutes(week.deltaMinutes)}
-        </span>
-      </div>
-      <div className="flex items-center gap-3 text-xs text-text-muted">
-        <span>Expected: {formatHM(week.expectedMinutes)}</span>
-        <span>Worked: {formatHM(week.workedMinutes)}</span>
-        <span>{week.workdays} workdays</span>
+        <div className="flex items-baseline gap-3">
+          <span className="text-xs text-text-muted tabular-nums">
+            {formatHM(week.workedMinutes)} / {formatHM(week.expectedMinutes)}
+            {badge && ` · ${dayCount(week.workdays)}`}
+          </span>
+          <span className={DELTA_COLUMN}>{formatFlexMinutes(week.deltaMinutes)}</span>
+        </div>
       </div>
       {week.holidays.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">
           {week.holidays.map((h) => (
             <span
               key={h.date}
-              className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700"
+              className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-700"
             >
               {h.name}
             </span>

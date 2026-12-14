@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+
 import { useApp } from "../store/context";
+import { findRunningEntry } from "../utils/running-entry";
 import { AutoGrowTextarea } from "./AutoGrowTextarea";
 import { ClaudeIcon, SourceChips, Spinner, useElapsedLabel } from "./ClaudeIcon";
 
@@ -16,13 +18,13 @@ export function ClaudeTimerSuggestion() {
 
   if (claude.busy === "timer") {
     return (
-      <div className="flex items-center gap-2 mx-3 mb-1 px-3 py-1.5 rounded-lg text-xs text-primary bg-primary/5 motion-safe:animate-slide-down">
+      <div className="motion-safe:animate-slide-down mx-3 mb-1 flex items-center gap-2 rounded-lg bg-primary/5 px-3 py-1.5 text-xs text-primary">
         <Spinner />
         <span className="flex-1">Checking meetings and tasks…</span>
-        <span className="tabular-nums text-primary/60">{elapsed}</span>
+        <span className="text-primary/60 tabular-nums">{elapsed}</span>
         <button
           onClick={claude.cancelRun}
-          className="px-1.5 py-0.5 rounded-md text-primary/70 hover:text-primary hover:bg-primary/10 transition-colors"
+          className="rounded-md px-1.5 py-0.5 text-primary/70 transition-colors hover:bg-primary/10 hover:text-primary"
         >
           Cancel
         </button>
@@ -36,7 +38,7 @@ export function ClaudeTimerSuggestion() {
     return (
       <SuggestionCard
         key={suggestion.addition}
-        current={state.timer.description}
+        current={findRunningEntry(state.timer, state.entries)?.description ?? ""}
         addition={suggestion.addition}
         sources={suggestion.sources}
         onAccept={claude.acceptTimerSuggestion}
@@ -48,12 +50,14 @@ export function ClaudeTimerSuggestion() {
   const run = claude.lastRun;
   if (run?.kind === "timer" && run.error && run.at !== dismissedErrorAt) {
     return (
-      <div className="flex items-center gap-2 mx-3 mb-1 px-3 py-1.5 rounded-lg text-xs text-danger bg-danger/5 motion-safe:animate-slide-down">
+      <div className="motion-safe:animate-slide-down mx-3 mb-1 flex items-center gap-2 rounded-lg bg-danger/5 px-3 py-1.5 text-xs text-danger">
         <span className="flex-1 truncate" title={run.error}>
           Claude couldn&apos;t check: {run.error}
         </span>
         <button
-          onClick={() => setDismissedErrorAt(run.at)}
+          onClick={() => {
+            setDismissedErrorAt(run.at);
+          }}
           className="hover:text-danger/70"
           title="Dismiss"
         >
@@ -91,25 +95,27 @@ function SuggestionCard({ current, addition, sources, onAccept, onDismiss }: Sug
   }, []);
 
   return (
-    <div className="mx-3 mb-1 p-2.5 rounded-xl bg-white border border-primary/20 shadow-sm space-y-2 motion-safe:animate-pop-in">
+    <div className="motion-safe:animate-pop-in mx-3 mb-1 space-y-2 rounded-xl border border-primary/20 bg-white p-2.5 shadow-sm">
       <div className="flex items-center gap-1.5">
-        <ClaudeIcon className="w-3.5 h-3.5 text-primary" />
-        <span className="text-[10px] font-semibold text-primary uppercase tracking-wide flex-1">
+        <ClaudeIcon className="h-3.5 w-3.5 text-primary" />
+        <span className="flex-1 text-[10px] font-semibold tracking-wide text-primary uppercase">
           Add to description
         </span>
         <span className="text-[10px] text-text-muted">↵ add · esc dismiss</span>
       </div>
       {current.trim() && (
-        <div className="text-xs text-text-muted truncate" title={current}>
+        <div className="truncate text-xs text-text-muted" title={current}>
           {current}
         </div>
       )}
       <div className="flex gap-1.5">
-        <span className="text-emerald-600 text-sm font-medium select-none self-start mt-1">+</span>
+        <span className="mt-1 self-start text-sm font-medium text-emerald-600 select-none">+</span>
         <AutoGrowTextarea
           ref={inputRef}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               // One line: Enter never adds a newline
@@ -121,21 +127,23 @@ function SuggestionCard({ current, addition, sources, onAccept, onDismiss }: Sug
             }
           }}
           aria-label="Text to add to the description"
-          className="flex-1 min-w-0 px-2 py-1 text-sm text-text bg-emerald-50/60 border border-emerald-200 rounded-md focus:outline-none focus:ring-2 focus:ring-emerald-300/60 leading-snug"
+          className="min-w-0 flex-1 rounded-md border border-emerald-200 bg-emerald-50/60 px-2 py-1 text-sm leading-snug text-text focus:ring-2 focus:ring-emerald-300/60 focus:outline-none"
         />
       </div>
       <SourceChips sources={sources} />
       <div className="flex justify-end gap-1.5">
         <button
           onClick={onDismiss}
-          className="px-2.5 py-1 text-xs font-medium text-text-muted rounded-lg hover:bg-bg transition-colors"
+          className="rounded-lg px-2.5 py-1 text-xs font-medium text-text-muted transition-colors hover:bg-bg"
         >
           Dismiss
         </button>
         <button
-          onClick={() => onAccept(draft)}
+          onClick={() => {
+            onAccept(draft);
+          }}
           disabled={empty}
-          className="px-3 py-1 text-xs font-medium text-white bg-primary rounded-lg hover:bg-primary-dark disabled:opacity-40 transition-colors"
+          className="rounded-lg bg-primary px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-primary-dark disabled:opacity-40"
         >
           Add
         </button>

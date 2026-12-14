@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { buildTimerSnapshot } from "../local-api";
-import type { TimerState } from "../../store/reducer";
+
 import type { Project, Task } from "../../api/types";
+import type { TimerState } from "../../store/reducer";
+import { buildTimerSnapshot } from "../local-api";
 
 const projects: Project[] = [{ id: "p1", name: "DHL - PIL", customerName: "DHL", color: "#fff" }];
 const tasks: Task[] = [
@@ -11,7 +12,6 @@ const tasks: Task[] = [
 function timer(overrides: Partial<TimerState> = {}): TimerState {
   return {
     isRunning: true,
-    description: "Fix login",
     projectId: "p1",
     taskId: "t1",
     startTime: "2026-12-14T09:00:00.000Z",
@@ -23,7 +23,9 @@ describe("buildTimerSnapshot", () => {
   it("resolves customer, project and task for a running timer", () => {
     const start = new Date("2026-12-14T09:05:00.000Z");
     const local = `${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`;
-    expect(buildTimerSnapshot(timer({ startTime: start.toISOString() }), projects, tasks)).toEqual({
+    expect(
+      buildTimerSnapshot(timer({ startTime: start.toISOString() }), "Fix login", projects, tasks)
+    ).toEqual({
       running: true,
       description: "Fix login",
       customerName: "DHL",
@@ -37,7 +39,8 @@ describe("buildTimerSnapshot", () => {
 
   it("reports a stopped timer without start time", () => {
     const snap = buildTimerSnapshot(
-      timer({ isRunning: false, startTime: null, description: "" }),
+      timer({ isRunning: false, startTime: null }),
+      "",
       projects,
       tasks
     );
@@ -48,13 +51,13 @@ describe("buildTimerSnapshot", () => {
   });
 
   it("uses null names when project or task are not loaded", () => {
-    const snap = buildTimerSnapshot(timer({ projectId: "unknown", taskId: "x" }), projects, []);
+    const snap = buildTimerSnapshot(timer({ projectId: "unknown", taskId: "x" }), "", projects, []);
     expect(snap.customerName).toBeNull();
     expect(snap.projectName).toBeNull();
     expect(snap.taskName).toBeNull();
   });
 
   it("treats a running timer without start time as not running", () => {
-    expect(buildTimerSnapshot(timer({ startTime: null }), projects, tasks).running).toBe(false);
+    expect(buildTimerSnapshot(timer({ startTime: null }), "", projects, tasks).running).toBe(false);
   });
 });
