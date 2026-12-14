@@ -70,7 +70,7 @@ export function ClaudeAssistSettings() {
             <span className="text-text-muted">Looking for Claude Code…</span>
           </>
         ) : install.state === "found" ? (
-          <span className="flex-1 truncate text-emerald-700" title={install.path}>
+          <span className="flex-1 truncate text-accent-green" title={install.path}>
             ✓ {install.version}
           </span>
         ) : (
@@ -152,7 +152,7 @@ export function ClaudeAssistSettings() {
       <div>
         <div className="mb-1 flex items-center justify-between">
           <span className="text-xs font-medium text-text">Your instructions</span>
-          {saved && <span className="text-[10px] text-emerald-700">Saved</span>}
+          {saved && <span className="text-[10px] text-accent-green">Saved</span>}
         </div>
         <p className="mb-1.5 text-[10px] text-text-muted">
           Used for every suggestion, and by Claude Code when the local API is on. Tell it your

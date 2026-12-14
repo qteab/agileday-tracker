@@ -82,7 +82,7 @@ export function ClaudeFillModal({ onClose, onOpenSettings }: ClaudeFillModalProp
       <div
         role="dialog"
         aria-label="Add to descriptions with Claude"
-        className="motion-safe:animate-pop-in relative flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+        className="motion-safe:animate-pop-in relative flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-bg-card shadow-2xl"
       >
         {/* Header */}
         <div className="flex items-center gap-2 border-b border-border px-4 pt-3.5 pb-3">
@@ -219,7 +219,7 @@ function ScopeToggle({
           }}
           disabled={disabled}
           className={`rounded-md px-2 py-1 text-[11px] font-medium transition-all disabled:cursor-not-allowed ${
-            scope === s ? "bg-white text-text shadow-sm" : "text-text-muted hover:text-text"
+            scope === s ? "bg-bg-card text-text shadow-sm" : "text-text-muted hover:text-text"
           }`}
         >
           {SCOPE_LABEL[s]}
@@ -284,7 +284,7 @@ function RunningState({ review, onCancel }: { review: ReviewState; onCancel: () 
         <div key={i} className="space-y-2 rounded-xl border border-border p-3">
           <div className="motion-safe:animate-shimmer h-2.5 w-1/2 rounded bg-gradient-to-r from-bg via-border/60 to-bg bg-[length:200%_100%]" />
           <div className="motion-safe:animate-shimmer h-2 w-3/4 rounded bg-gradient-to-r from-bg via-border/60 to-bg bg-[length:200%_100%]" />
-          <div className="motion-safe:animate-shimmer h-2 w-2/3 rounded bg-gradient-to-r from-emerald-50 via-emerald-100 to-emerald-50 bg-[length:200%_100%]" />
+          <div className="motion-safe:animate-shimmer h-2 w-2/3 rounded bg-gradient-to-r from-accent-green/5 via-accent-green/20 to-accent-green/5 bg-[length:200%_100%]" />
         </div>
       ))}
       <div className="flex justify-center">
@@ -330,7 +330,7 @@ function AppliedState({
 }) {
   return (
     <div className="motion-safe:animate-pop-in flex flex-col items-center gap-3 px-6 py-8 text-center">
-      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-green/10 text-accent-green">
         <CheckIcon className="h-6 w-6" />
       </div>
       <div className="space-y-1">
@@ -375,7 +375,7 @@ function ReviewList({
   if (run.entries.length === 0 || withDrafts.length === 0) {
     return (
       <div className="motion-safe:animate-pop-in flex flex-col items-center gap-3 px-6 py-8 text-center">
-        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-600">
+        <div className="flex h-11 w-11 items-center justify-center rounded-full bg-accent-green/10 text-accent-green">
           <CheckIcon className="h-6 w-6" />
         </div>
         <div className="space-y-1">
@@ -504,7 +504,7 @@ function EntryCard({
   return (
     <div
       className={`rounded-xl border transition-colors ${
-        draft.selected ? "border-primary/25 bg-white shadow-sm" : "border-border bg-bg/40"
+        draft.selected ? "border-primary/25 bg-bg-card shadow-sm" : "border-border bg-bg/40"
       }`}
     >
       <label className="flex cursor-pointer items-start gap-2.5 px-3 pt-2.5 pb-1.5">
@@ -528,7 +528,7 @@ function EntryCard({
           </div>
         </div>
         {draft.selected && adding > 0 && (
-          <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+          <span className="rounded-full bg-accent-green/10 px-1.5 py-0.5 text-[10px] font-medium text-accent-green">
             +{adding}
           </span>
         )}
@@ -543,7 +543,7 @@ function EntryCard({
         ))}
         {draft.lines.map((line, i) => (
           <div key={i} className="group flex items-start gap-1.5">
-            <span className="mt-0.5 w-2 text-xs font-medium text-emerald-600 select-none">+</span>
+            <span className="mt-0.5 w-2 text-xs font-medium text-accent-green select-none">+</span>
             <AutoGrowTextarea
               ref={(el) => {
                 inputs.current[i] = el;
@@ -577,7 +577,7 @@ function EntryCard({
                 }
               }}
               aria-label={`Line ${i + 1} to add`}
-              className="min-w-0 flex-1 rounded-md border border-transparent bg-emerald-50/70 px-1.5 py-0.5 text-[11px] leading-snug text-emerald-800 transition-colors placeholder:text-emerald-700/40 hover:border-emerald-200 focus:border-emerald-300 focus:bg-white focus:ring-2 focus:ring-emerald-200/60 focus:outline-none"
+              className="min-w-0 flex-1 rounded-md border border-transparent bg-accent-green/10 px-1.5 py-0.5 text-[11px] leading-snug text-text transition-colors placeholder:text-text-subtle hover:border-accent-green/30 focus:border-accent-green/50 focus:bg-bg-card focus:ring-2 focus:ring-accent-green/20 focus:outline-none"
             />
             <button
               onClick={() => {

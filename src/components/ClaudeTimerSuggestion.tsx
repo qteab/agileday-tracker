@@ -95,7 +95,7 @@ function SuggestionCard({ current, addition, sources, onAccept, onDismiss }: Sug
   }, []);
 
   return (
-    <div className="motion-safe:animate-pop-in mx-3 mb-1 space-y-2 rounded-xl border border-primary/20 bg-white p-2.5 shadow-sm">
+    <div className="motion-safe:animate-pop-in mx-3 mb-1 space-y-2 rounded-xl border border-primary/20 bg-bg-card p-2.5 shadow-sm">
       <div className="flex items-center gap-1.5">
         <ClaudeIcon className="h-3.5 w-3.5 text-primary" />
         <span className="flex-1 text-[10px] font-semibold tracking-wide text-primary uppercase">
@@ -109,7 +109,7 @@ function SuggestionCard({ current, addition, sources, onAccept, onDismiss }: Sug
         </div>
       )}
       <div className="flex gap-1.5">
-        <span className="mt-1 self-start text-sm font-medium text-emerald-600 select-none">+</span>
+        <span className="mt-1 self-start text-sm font-medium text-accent-green select-none">+</span>
         <AutoGrowTextarea
           ref={inputRef}
           value={draft}
@@ -127,7 +127,7 @@ function SuggestionCard({ current, addition, sources, onAccept, onDismiss }: Sug
             }
           }}
           aria-label="Text to add to the description"
-          className="min-w-0 flex-1 rounded-md border border-emerald-200 bg-emerald-50/60 px-2 py-1 text-sm leading-snug text-text focus:ring-2 focus:ring-emerald-300/60 focus:outline-none"
+          className="min-w-0 flex-1 rounded-md border border-accent-green/30 bg-accent-green/10 px-2 py-1 text-sm leading-snug text-text focus:ring-2 focus:ring-accent-green/30 focus:outline-none"
         />
       </div>
       <SourceChips sources={sources} />
