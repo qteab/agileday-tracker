@@ -2,8 +2,9 @@
 //! time entry descriptions from the user's meetings and Linear/ClickUp tasks.
 //!
 //! Safety:
-//! - `--tools ""` removes every built-in tool (no shell, no file access); only
-//!   MCP tools (the user's connectors) remain.
+//! - `--tools ToolSearch` removes every other built-in tool (no shell, no file
+//!   access). ToolSearch only loads tool definitions, so the user's connector
+//!   tools stay deferred instead of costing a few hundred thousand tokens a run.
 //! - `--permission-mode dontAsk` denies any tool call that isn't pre-allowed, and
 //!   the frontend only passes read-only tools in `--allowedTools`.
 //! - Hooks are disabled for the run, it runs in an empty directory, nothing is
@@ -214,7 +215,7 @@ pub fn claude_version(install: &ClaudeInstall) -> Result<String, String> {
     }
 }
 
-/// Built-in tools to deny on top of `--tools ""`, in case user settings allow them.
+/// Built-in tools to deny on top of `--tools`, in case user settings allow them.
 const ALWAYS_DENIED: &[&str] = &[
     "Bash",
     "Edit",
@@ -222,7 +223,6 @@ const ALWAYS_DENIED: &[&str] = &[
     "NotebookEdit",
     "WebFetch",
     "WebSearch",
-    "mcp__qte-time-tracker__set_timer_description",
 ];
 
 pub fn build_args(req: &RunRequest) -> Vec<String> {
@@ -242,7 +242,7 @@ pub fn build_args(req: &RunRequest) -> Vec<String> {
         "--model".into(),
         req.model.clone(),
         "--tools".into(),
-        String::new(),
+        "ToolSearch".into(),
         "--permission-mode".into(),
         "dontAsk".into(),
         "--no-session-persistence".into(),
@@ -352,7 +352,8 @@ mod tests {
         let args = build_args(&req());
         let pos = |flag: &str| args.iter().position(|a| a == flag).expect(flag);
         assert_eq!(args[pos("-p") + 1], "Describe");
-        assert_eq!(args[pos("--tools") + 1], "");
+        // Only ToolSearch, so connector tools stay deferred instead of filling the context
+        assert_eq!(args[pos("--tools") + 1], "ToolSearch");
         assert_eq!(args[pos("--permission-mode") + 1], "dontAsk");
         assert_eq!(args[pos("--output-format") + 1], "json");
         assert_eq!(args[pos("--max-budget-usd") + 1], "0.50");
