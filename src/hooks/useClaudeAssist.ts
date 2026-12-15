@@ -27,7 +27,6 @@ import {
   parseRunOutput,
   parseTimerResult,
   selectEditableEntries,
-  timerAdditionLines,
   type ClaudeAssistSettings,
   type Drafts,
   type EntryDraft,
@@ -107,8 +106,8 @@ export interface ClaudeAssistControls {
   /** When the next automatic timer run is due (ms), if scheduled */
   nextTimerRunAt: number | null;
   suggestForTimer: () => Promise<void>;
-  /** Append `addition` (the suggestion, possibly edited) to the timer description */
-  acceptTimerSuggestion: (addition: string) => void;
+  /** Add `lines` (the suggestion, possibly edited) to the running entry's description */
+  acceptTimerSuggestion: (lines: string[]) => void;
   dismissTimerSuggestion: () => void;
   review: ReviewState;
   setReviewScope: (scope: EntriesScope) => void;
@@ -336,11 +335,12 @@ export function useClaudeAssist(
   }, [runClaude, schedule, settings.customInstructions, setBusy]);
 
   const acceptTimerSuggestion = useCallback(
-    (addition: string) => {
+    (lines: string[]) => {
       const s = stateRef.current;
       const entry = findRunningEntry(s.timer, s.entries);
-      if (entry && api && s.employee) {
-        const description = applyAdditions(entry.description, timerAdditionLines(addition));
+      const add = lines.map((l) => l.trim()).filter(Boolean);
+      if (entry && api && s.employee && add.length > 0) {
+        const description = applyAdditions(entry.description, add);
         void saveEntryDescription(api, dispatch, s.employee.id, entry, description);
       }
       setTimerSuggestion(null);

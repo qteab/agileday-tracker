@@ -7,7 +7,7 @@ import { ClaudeIcon, SourceChips, Spinner, useElapsedLabel } from "./ClaudeIcon"
 
 /**
  * Under the running timer: Claude's progress, then what it suggests adding to
- * the description. The suggestion is editable; Enter adds it, Esc dismisses.
+ * the description, one editable line each. Enter adds them, Esc dismisses.
  */
 export function ClaudeTimerSuggestion() {
   const { claude, state } = useApp();
@@ -37,9 +37,9 @@ export function ClaudeTimerSuggestion() {
     // Keyed so the draft resets when a new suggestion arrives
     return (
       <SuggestionCard
-        key={suggestion.addition}
+        key={suggestion.lines.join("\n")}
         current={findRunningEntry(state.timer, state.entries)?.description ?? ""}
-        addition={suggestion.addition}
+        lines={suggestion.lines}
         sources={suggestion.sources}
         onAccept={claude.acceptTimerSuggestion}
         onDismiss={claude.dismissTimerSuggestion}
@@ -72,16 +72,16 @@ export function ClaudeTimerSuggestion() {
 
 interface SuggestionCardProps {
   current: string;
-  addition: string;
+  lines: string[];
   sources: string[];
-  onAccept: (addition: string) => void;
+  onAccept: (lines: string[]) => void;
   onDismiss: () => void;
 }
 
-function SuggestionCard({ current, addition, sources, onAccept, onDismiss }: SuggestionCardProps) {
-  const [draft, setDraft] = useState(addition);
+function SuggestionCard({ current, lines, sources, onAccept, onDismiss }: SuggestionCardProps) {
+  const [drafts, setDrafts] = useState(lines);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const empty = draft.trim() === "";
+  const empty = drafts.every((d) => d.trim() === "");
 
   // Ready to tweak: focus with the caret at the end, unless the user is typing
   // somewhere else (automatic runs finish in the background)
@@ -108,27 +108,46 @@ function SuggestionCard({ current, addition, sources, onAccept, onDismiss }: Sug
           {current}
         </div>
       )}
-      <div className="flex gap-1.5">
-        <span className="mt-1 self-start text-sm font-medium text-accent-green select-none">+</span>
-        <AutoGrowTextarea
-          ref={inputRef}
-          value={draft}
-          onChange={(e) => {
-            setDraft(e.target.value);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              // One line: Enter never adds a newline
-              e.preventDefault();
-              if (!empty) onAccept(draft);
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              onDismiss();
-            }
-          }}
-          aria-label="Text to add to the description"
-          className="min-w-0 flex-1 rounded-md border border-accent-green/30 bg-accent-green/10 px-2 py-1 text-sm leading-snug text-text focus:ring-2 focus:ring-accent-green/30 focus:outline-none"
-        />
+      <div className="space-y-1">
+        {drafts.map((draft, i) => (
+          <div key={i} className="group flex gap-1.5">
+            <span className="mt-1 self-start text-sm font-medium text-accent-green select-none">
+              +
+            </span>
+            <AutoGrowTextarea
+              ref={i === drafts.length - 1 ? inputRef : undefined}
+              value={draft}
+              onChange={(e) => {
+                const value = e.target.value;
+                setDrafts((prev) => prev.map((d, j) => (j === i ? value : d)));
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  // One line each: Enter never adds a newline
+                  e.preventDefault();
+                  if (!empty) onAccept(drafts);
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  onDismiss();
+                }
+              }}
+              aria-label={`Line ${i + 1} to add to the description`}
+              className="min-w-0 flex-1 rounded-md border border-accent-green/30 bg-accent-green/10 px-2 py-1 text-sm leading-snug text-text focus:ring-2 focus:ring-accent-green/30 focus:outline-none"
+            />
+            {drafts.length > 1 && (
+              <button
+                onClick={() => {
+                  setDrafts((prev) => prev.filter((_, j) => j !== i));
+                }}
+                className="mt-1 self-start px-1 text-xs text-text-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-text"
+                title="Remove line"
+                aria-label={`Remove line ${i + 1}`}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+        ))}
       </div>
       <SourceChips sources={sources} />
       <div className="flex justify-end gap-1.5">
@@ -140,7 +159,7 @@ function SuggestionCard({ current, addition, sources, onAccept, onDismiss }: Sug
         </button>
         <button
           onClick={() => {
-            onAccept(draft);
+            onAccept(drafts);
           }}
           disabled={empty}
           className="rounded-lg bg-primary px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-primary-dark disabled:opacity-40"

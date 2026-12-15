@@ -376,12 +376,11 @@ function cleanSources(value: unknown): string[] {
 }
 
 export interface TimerSuggestion {
-  /** Text to add to the timer's description, e.g. "Weekly sync; LIN-123 fix" */
-  addition: string;
+  /** Lines to add to the running entry's description */
+  lines: string[];
   sources: string[];
 }
 
-const TIMER_ITEM_SEPARATOR = "; ";
 const MAX_TIMER_ITEMS = 3;
 
 /** Whether `item` is already said in `description` (case- and space-insensitive). */
@@ -410,15 +409,7 @@ export function parseTimerResult(
     if (items.length < MAX_TIMER_ITEMS) items.push(item);
   }
   if (items.length === 0) return null;
-  return { addition: items.join(TIMER_ITEM_SEPARATOR), sources: cleanSources(r["sources"]) };
-}
-
-/** A timer suggestion as separate description lines for the running entry. */
-export function timerAdditionLines(addition: string): string[] {
-  return addition
-    .split(TIMER_ITEM_SEPARATOR.trim())
-    .map((item) => oneLine(item))
-    .filter(Boolean);
+  return { lines: items, sources: cleanSources(r["sources"]) };
 }
 
 export interface EntrySuggestion {

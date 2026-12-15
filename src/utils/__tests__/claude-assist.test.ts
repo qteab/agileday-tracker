@@ -7,7 +7,6 @@ import {
   TIMER_SCHEMA,
   allowedTools,
   applyAdditions,
-  timerAdditionLines,
   buildEntriesPrompt,
   descriptionItems,
   draftAdditions,
@@ -235,7 +234,7 @@ describe("parseRunOutput", () => {
 });
 
 describe("parseTimerResult", () => {
-  it("joins new, cleaned items into one addition", () => {
+  it("keeps new, cleaned items as separate lines", () => {
     expect(
       parseTimerResult(
         {
@@ -245,7 +244,7 @@ describe("parseTimerResult", () => {
         "Release planning"
       )
     ).toEqual({
-      addition: "Weekly sync with DHL; LIN-123 checkout fix",
+      lines: ["Weekly sync with DHL", "LIN-123 checkout fix"],
       sources: ["Meeting: DHL sync"],
     });
   });
@@ -260,7 +259,7 @@ describe("parseTimerResult", () => {
 
   it("caps the number of items", () => {
     const r = parseTimerResult({ add: ["a", "b", "c", "d"], sources: [] }, "");
-    expect(r?.addition).toBe("a; b; c");
+    expect(r?.lines).toEqual(["a", "b", "c"]);
   });
 });
 
@@ -308,13 +307,6 @@ describe("parseEntriesResult", () => {
     );
     expect(result).toHaveLength(1);
     expect(result[0]?.add).toEqual(["1", "2", "3", "4", "5"]);
-  });
-});
-
-describe("timerAdditionLines", () => {
-  it("splits a timer suggestion into description lines", () => {
-    expect(timerAdditionLines("Weekly sync; Deploy ")).toEqual(["Weekly sync", "Deploy"]);
-    expect(timerAdditionLines(" ; ")).toEqual([]);
   });
 });
 
