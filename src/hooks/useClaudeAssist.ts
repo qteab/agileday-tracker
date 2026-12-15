@@ -26,6 +26,7 @@ import {
   parseEntriesResult,
   parseRunOutput,
   parseTimerResult,
+  applyTimerSuggestion,
   emptyTimerReason,
   selectEditableEntries,
   type ClaudeAssistSettings,
@@ -110,8 +111,8 @@ export interface ClaudeAssistControls {
   nextTimerRunAt: number | null;
   /** `manual` runs explain an empty result under the timer */
   suggestForTimer: (manual?: boolean) => Promise<void>;
-  /** Add `lines` (the suggestion, possibly edited) to the running entry's description */
-  acceptTimerSuggestion: (lines: string[]) => void;
+  /** Apply the suggestion, possibly edited, to the running entry's description */
+  acceptTimerSuggestion: (edited: Pick<TimerSuggestion, "lines" | "updates">) => void;
   dismissTimerSuggestion: () => void;
   review: ReviewState;
   setReviewScope: (scope: EntriesScope) => void;
@@ -351,12 +352,15 @@ export function useClaudeAssist(
   );
 
   const acceptTimerSuggestion = useCallback(
-    (lines: string[]) => {
+    (edited: Pick<TimerSuggestion, "lines" | "updates">) => {
       const s = stateRef.current;
       const entry = findRunningEntry(s.timer, s.entries);
-      const add = lines.map((l) => l.trim()).filter(Boolean);
-      if (entry && api && s.employee && add.length > 0) {
-        const description = applyAdditions(entry.description, add);
+      const lines = edited.lines.map((l) => l.trim()).filter(Boolean);
+      const updates = edited.updates
+        .map((u) => ({ from: u.from, to: u.to.trim() }))
+        .filter((u) => u.to);
+      if (entry && api && s.employee && lines.length + updates.length > 0) {
+        const description = applyTimerSuggestion(entry.description, { lines, updates });
         void saveEntryDescription(api, dispatch, s.employee.id, entry, description);
       }
       setTimerSuggestion(null);

@@ -19,6 +19,7 @@ import {
   parseEntriesResult,
   parseRunOutput,
   parseTimerResult,
+  applyTimerSuggestion,
   emptyTimerReason,
   selectEditableEntries,
   type Drafts,
@@ -95,7 +96,7 @@ describe("buildTimerPrompt", () => {
     expect(p).toContain('Current description: "Release planning"');
     expect(p).toContain("Never create, change or comment on anything");
     expect(p).toContain("one entry per customer per day");
-    expect(p).toContain("Only add. Never repeat, reword or replace");
+    expect(p).toContain("update that line instead of adding a new one");
     expect(p).not.toContain("My own instructions");
   });
 
@@ -279,8 +280,67 @@ describe("parseTimerResult", () => {
       )
     ).toEqual({
       lines: ["Weekly sync with DHL", "LIN-123 checkout fix"],
+      updates: [],
       sources: ["Meeting: DHL sync"],
     });
+  });
+
+  it("turns Claude's updates into edits of existing lines", () => {
+    expect(
+      parseTimerResult(
+        {
+          add: [],
+          update: [
+            { line: "eng-1050 reminder fix ready to merge", to: "ENG-1050 reminder fix merged" },
+          ],
+          sources: [],
+        },
+        "- ENG-1050 reminder fix ready to merge\n- ENG-1142 lost access"
+      )
+    ).toEqual({
+      lines: [],
+      updates: [
+        { from: "ENG-1050 reminder fix ready to merge", to: "ENG-1050 reminder fix merged" },
+      ],
+      sources: [],
+    });
+  });
+
+  it("edits the line with the same ticket ID instead of adding another", () => {
+    expect(
+      parseTimerResult(
+        {
+          add: ["ENG-1050 invitation reminder fix completed", "ENG-601 batch export fix"],
+          sources: [],
+        },
+        "- ENG-1050 reminder fix ready to merge"
+      )
+    ).toEqual({
+      lines: ["ENG-601 batch export fix"],
+      updates: [
+        {
+          from: "ENG-1050 reminder fix ready to merge",
+          to: "ENG-1050 invitation reminder fix completed",
+        },
+      ],
+      sources: [],
+    });
+  });
+
+  it("adds an update whose line no longer exists, and drops no-op updates", () => {
+    expect(
+      parseTimerResult(
+        {
+          add: [],
+          update: [
+            { line: "Gone line", to: "Weekly sync" },
+            { line: "Release planning", to: "release planning" },
+          ],
+          sources: [],
+        },
+        "Release planning"
+      )
+    ).toEqual({ lines: ["Weekly sync"], updates: [], sources: [] });
   });
 
   it("returns null when nothing new is found", () => {
@@ -341,6 +401,26 @@ describe("parseEntriesResult", () => {
     );
     expect(result).toHaveLength(1);
     expect(result[0]?.add).toEqual(["1", "2", "3", "4", "5"]);
+  });
+});
+
+describe("applyTimerSuggestion", () => {
+  it("rewrites updated lines in place and appends new ones", () => {
+    expect(
+      applyTimerSuggestion("- ENG-1050 ready to merge\n- ENG-1142 lost access", {
+        updates: [{ from: "ENG-1050 ready to merge", to: "ENG-1050 merged" }],
+        lines: ["ENG-601 batch export fix"],
+      })
+    ).toBe("- ENG-1050 merged\n- ENG-1142 lost access\n- ENG-601 batch export fix");
+  });
+
+  it("appends an update whose line was changed meanwhile", () => {
+    expect(
+      applyTimerSuggestion("- Something else", {
+        updates: [{ from: "ENG-1050 ready to merge", to: "ENG-1050 merged" }],
+        lines: [],
+      })
+    ).toBe("- Something else\n- ENG-1050 merged");
   });
 });
 
@@ -429,7 +509,7 @@ describe("nextTimerRunAt", () => {
 
 describe("schemas", () => {
   it("require the fields the parsers read", () => {
-    expect(TIMER_SCHEMA.required).toEqual(["add", "sources", "note"]);
+    expect(TIMER_SCHEMA.required).toEqual(["add", "update", "sources", "note"]);
     expect(ENTRIES_SCHEMA.properties.suggestions.items.required).toEqual([
       "entryId",
       "add",

@@ -5,7 +5,7 @@ import type { Project, TimeEntry } from "../api/types";
  * `src-tauri/src/claude_runner.rs`). This file holds the pure parts: prompts,
  * output schemas, result parsing, the schedule and the tool allowlist.
  */
-import { mergeDescriptions } from "./descriptions";
+import { joinDescriptions, mergeDescriptions, splitDescriptions } from "./descriptions";
 import { isEntryLockedInList } from "./entry-lock";
 
 // ---------------------------------------------------------------------------
@@ -181,21 +181,31 @@ Be quick: a few targeted searches, not a full review.
 
 Rules:
 - ${INVOICE_RULES}
-- Only add. Never repeat, reword or replace what the description already says; I keep that as it is.
-- ${ITEM_RULE} At most 3.
+- Never repeat lines, and leave lines you have nothing new on as they are.
+- When there's progress on something a line already covers (same ticket or topic), update that line instead of adding a new one.
+- ${ITEM_RULE} At most 3 new and 3 updated.
 - If the description already covers the work, or you found nothing for ${customer}, answer with no items.${instructionsBlock(customInstructions)}
 
-Answer with: add (the new items, without leading dashes; empty if nothing new), sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123") and note (when add is empty, one short sentence on what you checked and why there's nothing new, e.g. "No ${customer} meetings or tasks since ${input.startTimeLocal}"; otherwise empty).`;
+Answer with: add (the new items, without leading dashes; empty if nothing new), update (lines to reword: line is the existing line exactly as written, to is its new wording), sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123") and note (when add is empty, one short sentence on what you checked and why there's nothing new, e.g. "No ${customer} meetings or tasks since ${input.startTimeLocal}"; otherwise empty).`;
 }
 
 export const TIMER_SCHEMA = {
   type: "object",
   properties: {
     add: { type: "array", items: { type: "string" } },
+    update: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { line: { type: "string" }, to: { type: "string" } },
+        required: ["line", "to"],
+        additionalProperties: false,
+      },
+    },
     sources: { type: "array", items: { type: "string" } },
     note: { type: "string" },
   },
-  required: ["add", "sources", "note"],
+  required: ["add", "update", "sources", "note"],
   additionalProperties: false,
 };
 
@@ -376,9 +386,17 @@ function cleanSources(value: unknown): string[] {
     .slice(0, 10);
 }
 
+/** Reword an existing description line, e.g. when a ticket moved on. */
+export interface LineUpdate {
+  from: string;
+  to: string;
+}
+
 export interface TimerSuggestion {
   /** Lines to add to the running entry's description */
   lines: string[];
+  /** Existing lines to reword instead of adding new ones */
+  updates: LineUpdate[];
   sources: string[];
 }
 
@@ -390,6 +408,20 @@ function alreadySaid(description: string, item: string): boolean {
   return haystack.length > 0 && haystack.includes(oneLine(item).toLowerCase());
 }
 
+function cleanItem(raw: string): string {
+  return oneLine(raw)
+    .replace(/^[-•*]\s*/, "")
+    .replace(/[;.]+$/, "");
+}
+
+const sameText = (a: string, b: string) => oneLine(a).toLowerCase() === oneLine(b).toLowerCase();
+
+const TICKET_ID = /^[A-Z][A-Z0-9]*-\d+\b/i;
+
+function ticketId(line: string): string | null {
+  return TICKET_ID.exec(line)?.[0]?.toUpperCase() ?? null;
+}
+
 /** A usable timer suggestion, or null when Claude found nothing new. */
 export function parseTimerResult(
   structured: unknown,
@@ -398,19 +430,73 @@ export function parseTimerResult(
   if (!structured || typeof structured !== "object") return null;
   const r = structured as Record<string, unknown>;
   if (!Array.isArray(r["add"])) return null;
-  const items: string[] = [];
+  const existing = splitDescriptions(currentDescription).map(oneLine);
+  const lines: string[] = [];
+  const updates: LineUpdate[] = [];
+
+  const addLine = (item: string) => {
+    if (alreadySaid(currentDescription, item)) return;
+    if (lines.some((l) => sameText(l, item))) return;
+    if (lines.length < MAX_TIMER_ITEMS) lines.push(item);
+  };
+  const updateLine = (from: string, to: string) => {
+    if (sameText(from, to) || updates.some((u) => u.from === from)) return;
+    if (updates.length < MAX_TIMER_ITEMS) updates.push({ from, to });
+  };
+  const lineWithTicket = (item: string) => {
+    const id = ticketId(item);
+    return id ? existing.find((e) => ticketId(e) === id) : undefined;
+  };
+
+  const rawUpdates = Array.isArray(r["update"]) ? r["update"] : [];
+  for (const raw of rawUpdates) {
+    if (!raw || typeof raw !== "object") continue;
+    const u = raw as Record<string, unknown>;
+    if (typeof u["to"] !== "string") continue;
+    const to = cleanItem(u["to"]);
+    if (!to || to.length > MAX_ITEM_CHARS) continue;
+    const line = typeof u["line"] === "string" ? cleanItem(u["line"]) : "";
+    const from = existing.find((e) => sameText(e, line)) ?? lineWithTicket(to);
+    if (from) {
+      updateLine(from, to);
+    } else {
+      addLine(to);
+    }
+  }
+
   for (const raw of r["add"]) {
     if (typeof raw !== "string") continue;
-    const item = oneLine(raw)
-      .replace(/^[-•*]\s*/, "")
-      .replace(/[;.]+$/, "");
+    const item = cleanItem(raw);
     if (!item || item.length > MAX_ITEM_CHARS) continue;
-    if (alreadySaid(currentDescription, item)) continue;
-    if (items.some((i) => i.toLowerCase() === item.toLowerCase())) continue;
-    if (items.length < MAX_TIMER_ITEMS) items.push(item);
+    const from = lineWithTicket(item);
+    if (from && !alreadySaid(currentDescription, item)) {
+      updateLine(from, item);
+    } else {
+      addLine(item);
+    }
   }
-  if (items.length === 0) return null;
-  return { lines: items, sources: cleanSources(r["sources"]) };
+
+  if (lines.length === 0 && updates.length === 0) return null;
+  return { lines, updates, sources: cleanSources(r["sources"]) };
+}
+
+/** The running entry's description with a timer suggestion applied. */
+export function applyTimerSuggestion(
+  description: string,
+  suggestion: Pick<TimerSuggestion, "lines" | "updates">
+): string {
+  const items = splitDescriptions(description);
+  const appended: string[] = [];
+  for (const { from, to } of suggestion.updates) {
+    const i = items.findIndex((item) => sameText(item, from));
+    if (i >= 0) {
+      items[i] = to;
+    } else {
+      appended.push(to);
+    }
+  }
+  const updated = joinDescriptions(items);
+  return applyAdditions(updated, [...appended, ...suggestion.lines]);
 }
 
 const MAX_NOTE_CHARS = 160;

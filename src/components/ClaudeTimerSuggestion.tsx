@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useApp } from "../store/context";
+import type { LineUpdate } from "../utils/claude-assist";
 import { findRunningEntry } from "../utils/running-entry";
 import { AutoGrowTextarea } from "./AutoGrowTextarea";
 import { ClaudeIcon, SourceChips, Spinner, useElapsedLabel } from "./ClaudeIcon";
 
 /**
  * Under the running timer: Claude's progress, then what it suggests adding to
- * the description, one editable line each. Enter adds them, Esc dismisses.
+ * the description: edits to existing lines and new lines, each editable.
+ * Enter applies them, Esc dismisses.
  */
 export function ClaudeTimerSuggestion() {
   const { claude, state } = useApp();
@@ -37,9 +39,10 @@ export function ClaudeTimerSuggestion() {
     // Keyed so the draft resets when a new suggestion arrives
     return (
       <SuggestionCard
-        key={suggestion.lines.join("\n")}
+        key={JSON.stringify([suggestion.lines, suggestion.updates])}
         current={findRunningEntry(state.timer, state.entries)?.description ?? ""}
         lines={suggestion.lines}
+        updates={suggestion.updates}
         sources={suggestion.sources}
         onAccept={claude.acceptTimerSuggestion}
         onDismiss={claude.dismissTimerSuggestion}
@@ -87,18 +90,40 @@ export function ClaudeTimerSuggestion() {
   return null;
 }
 
+/** An edit to an existing line (`from`) or a new line (`from` null). */
+interface Row {
+  from: string | null;
+  text: string;
+}
+
 interface SuggestionCardProps {
   current: string;
   lines: string[];
+  updates: LineUpdate[];
   sources: string[];
-  onAccept: (lines: string[]) => void;
+  onAccept: (edited: { lines: string[]; updates: LineUpdate[] }) => void;
   onDismiss: () => void;
 }
 
-function SuggestionCard({ current, lines, sources, onAccept, onDismiss }: SuggestionCardProps) {
-  const [drafts, setDrafts] = useState(lines);
+function SuggestionCard({
+  current,
+  lines,
+  updates,
+  sources,
+  onAccept,
+  onDismiss,
+}: SuggestionCardProps) {
+  const [rows, setRows] = useState<Row[]>(() => [
+    ...updates.map((u) => ({ from: u.from, text: u.to })),
+    ...lines.map((text) => ({ from: null, text })),
+  ]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const empty = drafts.every((d) => d.trim() === "");
+  const empty = rows.every((r) => r.text.trim() === "");
+  const edited = () => ({
+    lines: rows.filter((r) => r.from === null).map((r) => r.text),
+    updates: rows.flatMap((r) => (r.from === null ? [] : [{ from: r.from, to: r.text }])),
+  });
+  const hasUpdates = rows.some((r) => r.from !== null);
 
   // Ready to tweak: focus with the caret at the end, unless the user is typing
   // somewhere else (automatic runs finish in the background)
@@ -116,49 +141,67 @@ function SuggestionCard({ current, lines, sources, onAccept, onDismiss }: Sugges
       <div className="flex items-center gap-1.5">
         <ClaudeIcon className="h-3.5 w-3.5 text-primary" />
         <span className="flex-1 text-[10px] font-semibold tracking-wide text-primary uppercase">
-          Add to description
+          {hasUpdates ? "Update description" : "Add to description"}
         </span>
-        <span className="text-[10px] text-text-muted">↵ add · esc dismiss</span>
+        <span className="text-[10px] text-text-muted">↵ apply · esc dismiss</span>
       </div>
-      {current.trim() && (
+      {current.trim() && !hasUpdates && (
         <div className="truncate text-xs text-text-muted" title={current}>
           {current}
         </div>
       )}
-      <div className="space-y-1">
-        {drafts.map((draft, i) => (
+      <div className="space-y-1.5">
+        {rows.map((row, i) => (
           <div key={i} className="group flex gap-1.5">
-            <span className="mt-1 self-start text-sm font-medium text-accent-green select-none">
-              +
+            <span
+              className={`mt-1 self-start text-sm font-medium select-none ${row.from === null ? "text-accent-green" : "text-primary"}`}
+              title={row.from === null ? "New line" : "Updates a line"}
+            >
+              {row.from === null ? "+" : "~"}
             </span>
-            <AutoGrowTextarea
-              ref={i === drafts.length - 1 ? inputRef : undefined}
-              value={draft}
-              onChange={(e) => {
-                const value = e.target.value;
-                setDrafts((prev) => prev.map((d, j) => (j === i ? value : d)));
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  // One line each: Enter never adds a newline
-                  e.preventDefault();
-                  if (!empty) onAccept(drafts);
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  onDismiss();
+            <div className="min-w-0 flex-1 space-y-0.5">
+              {row.from !== null && (
+                <div className="px-2 text-xs leading-snug text-text-muted line-through">
+                  {row.from}
+                </div>
+              )}
+              <AutoGrowTextarea
+                ref={i === rows.length - 1 ? inputRef : undefined}
+                value={row.text}
+                onChange={(e) => {
+                  const text = e.target.value;
+                  setRows((prev) => prev.map((r, j) => (j === i ? { ...r, text } : r)));
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    // One line each: Enter never adds a newline
+                    e.preventDefault();
+                    if (!empty) onAccept(edited());
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    onDismiss();
+                  }
+                }}
+                aria-label={
+                  row.from === null
+                    ? `Line ${i + 1} to add to the description`
+                    : `New wording for "${row.from}"`
                 }
-              }}
-              aria-label={`Line ${i + 1} to add to the description`}
-              className="min-w-0 flex-1 rounded-md border border-accent-green/30 bg-accent-green/10 px-2 py-1 text-sm leading-snug text-text focus:ring-2 focus:ring-accent-green/30 focus:outline-none"
-            />
-            {drafts.length > 1 && (
+                className={`w-full rounded-md border px-2 py-1 text-sm leading-snug text-text focus:ring-2 focus:outline-none ${
+                  row.from === null
+                    ? "border-accent-green/30 bg-accent-green/10 focus:ring-accent-green/30"
+                    : "border-primary/30 bg-primary/10 focus:ring-primary/30"
+                }`}
+              />
+            </div>
+            {rows.length > 1 && (
               <button
                 onClick={() => {
-                  setDrafts((prev) => prev.filter((_, j) => j !== i));
+                  setRows((prev) => prev.filter((_, j) => j !== i));
                 }}
                 className="mt-1 self-start px-1 text-xs text-text-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:text-text"
-                title="Remove line"
-                aria-label={`Remove line ${i + 1}`}
+                title={row.from === null ? "Remove line" : "Keep the line as it is"}
+                aria-label={`Remove suggestion ${i + 1}`}
               >
                 ✕
               </button>
@@ -176,12 +219,12 @@ function SuggestionCard({ current, lines, sources, onAccept, onDismiss }: Sugges
         </button>
         <button
           onClick={() => {
-            onAccept(drafts);
+            onAccept(edited());
           }}
           disabled={empty}
           className="rounded-lg bg-primary px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-primary-dark disabled:opacity-40"
         >
-          Add
+          {hasUpdates ? "Apply" : "Add"}
         </button>
       </div>
     </div>
