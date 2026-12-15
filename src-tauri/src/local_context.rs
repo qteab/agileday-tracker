@@ -144,12 +144,13 @@ fn modified_ms(meta: &fs::Metadata) -> Option<u64> {
     Some(modified.duration_since(UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
-/// Sessions in `projects_dir` (`~/.claude/projects`) active since `since_ms`,
-/// newest first. Sessions whose cwd is under `exclude` (the app's own runs) are
-/// skipped.
+/// Sessions in `projects_dir` (`~/.claude/projects`) last active between
+/// `since_ms` and `until_ms`, newest first. Sessions whose cwd is under
+/// `exclude` (the app's own runs) are skipped.
 pub fn recent_sessions(
     projects_dir: &Path,
     since_ms: u64,
+    until_ms: u64,
     exclude: Option<&Path>,
     max: usize,
 ) -> Vec<SessionSummary> {
@@ -170,7 +171,7 @@ pub fn recent_sessions(
                 continue;
             };
             match modified_ms(&meta) {
-                Some(ms) if meta.is_file() && ms >= since_ms => files.push((ms, path)),
+                Some(ms) if meta.is_file() && ms >= since_ms && ms <= until_ms => files.push((ms, path)),
                 _ => {}
             }
         }
@@ -284,7 +285,7 @@ pub fn collect(since_ms: u64, until_ms: u64, exclude: Option<&Path>) -> LocalWor
         return LocalWork::default();
     };
     let projects = Path::new(&home).join(".claude").join("projects");
-    let sessions = recent_sessions(&projects, since_ms, exclude, MAX_SESSIONS);
+    let sessions = recent_sessions(&projects, since_ms, until_ms, exclude, MAX_SESSIONS);
     let mut cwds: Vec<String> = Vec::new();
     for cwd in sessions.iter().filter_map(|s| s.cwd.clone()) {
         if !cwds.contains(&cwd) {
@@ -374,12 +375,17 @@ mod tests {
         fs::write(project.join("notes.txt"), "ignored").unwrap();
 
         let since = now_ms() - 3_600_000;
-        let sessions = recent_sessions(&root, since, Some(Path::new("/cache")), 10);
+        let until = now_ms() + 60_000;
+        let sessions = recent_sessions(&root, since, until, Some(Path::new("/cache")), 10);
         let titles: Vec<_> = sessions.iter().map(|s| s.title.clone().unwrap()).collect();
         assert_eq!(titles, ["Newer", "Older"]);
         assert!(sessions[0].last_active_ms >= since);
 
-        let capped = recent_sessions(&root, since, None, 1);
+        let day_before = recent_sessions(&root, now_ms() - 100_000_000, since, None, 10);
+        let titles: Vec<_> = day_before.iter().map(|s| s.title.clone().unwrap()).collect();
+        assert_eq!(titles, ["Yesterday"]);
+
+        let capped = recent_sessions(&root, since, until, None, 1);
         assert_eq!(capped.len(), 1);
         fs::remove_dir_all(root).unwrap();
     }

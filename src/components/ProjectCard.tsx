@@ -975,12 +975,12 @@ export function ProjectCard({
           </div>
         )}
 
-        {isThisRunning && (
+        {(isThisRunning || isEditable) && (
           <>
-            <ClaudeTimerSuggestion />
+            <ClaudeTimerSuggestion entry={entry} />
             <div className="flex justify-end px-3 pb-1">
               <button
-                onClick={() => void claude.suggestForTimer(true)}
+                onClick={() => void claude.suggestForEntry(entry)}
                 disabled={claude.busy !== null}
                 title="Ask Claude what to add, from the customer's meetings and Linear/ClickUp tasks"
                 className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-text-muted transition-colors hover:bg-bg hover:text-primary disabled:opacity-40"

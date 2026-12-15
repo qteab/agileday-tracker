@@ -22,3 +22,18 @@ export function findRunningEntry(
     ) ?? null
   );
 }
+
+/** One entry per project, task and day: the key that survives a save. */
+export function entryKey(entry: Pick<TimeEntry, "date" | "projectId" | "taskId">): string {
+  return `${entry.date}|${entry.projectId}|${entry.taskId ?? ""}`;
+}
+
+/** The key of the entry the running timer adds its time to. */
+export function runningEntryKey(timer: TimerState): string | null {
+  if (!timer.isRunning || !timer.startTime || timer.clickupTask || !timer.projectId) return null;
+  return entryKey({
+    date: fmtDate(new Date(timer.startTime)),
+    projectId: timer.projectId,
+    taskId: timer.taskId ?? undefined,
+  });
+}

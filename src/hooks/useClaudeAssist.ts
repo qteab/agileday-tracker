@@ -40,7 +40,7 @@ import {
   type TimerSuggestion,
 } from "../utils/claude-assist";
 import { isEntryLockedInList } from "../utils/entry-lock";
-import { findRunningEntry } from "../utils/running-entry";
+import { entryKey, runningEntryKey } from "../utils/running-entry";
 import { fmtDate, getWeekStart } from "../utils/week";
 
 export type InstallStatus =
@@ -57,9 +57,13 @@ export interface RunInfo {
   deniedTools: string[];
   /** Short human summary, e.g. "Suggested a new description" */
   summary: string;
-  /** Why a check the user asked for found nothing, shown under the timer */
+  /** Why a check the user asked for found nothing, shown on the entry */
   notice?: string | null;
+  /** The entry a timer-kind run was for (see entryKey) */
+  entryKey?: string;
 }
+
+export type EntryTimerSuggestion = TimerSuggestion & { entryKey: string };
 
 export interface EntriesRun {
   scope: EntriesScope;
@@ -107,13 +111,15 @@ export interface ClaudeAssistControls {
   /** Stop the run in progress */
   cancelRun: () => void;
   lastRun: RunInfo | null;
-  /** Pending suggestion for the running timer */
-  timerSuggestion: TimerSuggestion | null;
+  /** The entry a timer-kind run in progress is for */
+  busyEntryKey: string | null;
+  /** Pending suggestion for one entry: the running one or one the user asked about */
+  timerSuggestion: EntryTimerSuggestion | null;
   /** When the next automatic timer run is due (ms), if scheduled */
   nextTimerRunAt: number | null;
-  /** `manual` runs explain an empty result under the timer */
-  suggestForTimer: (manual?: boolean) => Promise<void>;
-  /** Apply the suggestion, possibly edited, to the running entry's description */
+  /** Ask about an entry (the running one when null); explains an empty result on it */
+  suggestForEntry: (entry: TimeEntry | null) => Promise<void>;
+  /** Apply the suggestion, possibly edited, to its entry's description */
   acceptTimerSuggestion: (edited: Pick<TimerSuggestion, "lines" | "updates">) => void;
   dismissTimerSuggestion: () => void;
   review: ReviewState;
@@ -127,6 +133,7 @@ export interface ClaudeAssistControls {
 }
 
 const CANCELLED = "Cancelled";
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function errorMessage(err: unknown): string {
   if (typeof err === "string") return err;
@@ -147,10 +154,14 @@ interface TimerSchedule {
  * week's entries on request. Mounted once, in AppProvider.
  */
 /** Recent Claude Code sessions and my commits as prompt text; empty if unavailable. */
-async function loadLocalWork(sinceMs: number, formatTime: (d: Date) => string): Promise<string> {
+async function loadLocalWork(
+  sinceMs: number,
+  untilMs: number,
+  formatTime: (d: Date) => string
+): Promise<string> {
   const work = await invoke<LocalWork>("local_work", {
     sinceMs: Math.floor(sinceMs),
-    untilMs: Date.now(),
+    untilMs: Math.floor(untilMs),
   }).catch(() => null);
   return formatLocalWork(work, (ms) => formatTime(new Date(ms)));
 }
@@ -168,7 +179,8 @@ export function useClaudeAssist(
   const [review, setReview] = useState<ReviewState>(IDLE_REVIEW);
   const cancelledRef = useRef(false);
   const [lastRun, setLastRun] = useState<RunInfo | null>(null);
-  const [timerSuggestion, setTimerSuggestion] = useState<TimerSuggestion | null>(null);
+  const [timerSuggestion, setTimerSuggestion] = useState<EntryTimerSuggestion | null>(null);
+  const [busyEntryKey, setBusyEntryKey] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<TimerSchedule | null>(null);
   const [now, setNow] = useState(Date.now());
 
@@ -265,24 +277,35 @@ export function useClaudeAssist(
 
   const timerStart = state.timer.isRunning ? state.timer.startTime : null;
 
-  // New timer → fresh schedule, drop the old suggestion
+  // New timer → fresh schedule
   useEffect(() => {
-    setTimerSuggestion(null);
     setSchedule(
       timerStart ? { startTime: timerStart, lastRunAt: null, consecutiveEmpty: 0 } : null
     );
   }, [timerStart]);
 
-  const suggestForTimer = useCallback(
-    async (manual = false) => {
+  /**
+   * Suggest lines for one entry: the running timer's (`target` null, or its
+   * card) or any other editable entry, looking at that entry's day.
+   */
+  const suggest = useCallback(
+    async (target: TimeEntry | null, manual: boolean) => {
       const s = stateRef.current;
-      const { timer } = s;
-      if (!timer.isRunning || !timer.startTime || busyRef.current) return;
-      const startTime = timer.startTime;
-      const project = s.projects.find((p) => p.id === timer.projectId);
-      const task = s.tasks.find((t) => t.id === timer.taskId);
+      if (busyRef.current) return;
+      const runningKey = runningEntryKey(s.timer);
+      const key = target ? entryKey(target) : runningKey;
+      if (!key) return;
+      const startTime = key === runningKey ? s.timer.startTime : null;
+      const date = target?.date ?? fmtDate(new Date(startTime ?? Date.now()));
+      const projectId = target ? target.projectId : s.timer.projectId;
+      const taskId = target ? target.taskId : s.timer.taskId;
+      const project = s.projects.find((p) => p.id === projectId);
+      const task = s.tasks.find((t) => t.id === taskId);
+      const isToday = date === fmtDate(new Date());
+      const dayStart = new Date(`${date}T00:00:00`).getTime();
+      const findEntry = (st: AppState) => st.entries.find((e) => entryKey(e) === key) ?? null;
       const previous =
-        schedule?.startTime === startTime && schedule.lastRunAt
+        startTime && schedule?.startTime === startTime && schedule.lastRunAt
           ? formatLocalTime(new Date(schedule.lastRunAt))
           : null;
       const prompt = (localWork: string) =>
@@ -290,46 +313,41 @@ export function useClaudeAssist(
           {
             customerName: project?.customerName ?? null,
             projectName: project?.name ?? null,
-            taskName: task?.name ?? null,
-            description: findRunningEntry(timer, s.entries)?.description ?? "",
+            taskName: task?.name ?? (taskId ? s.taskNamesById[taskId] : undefined) ?? null,
+            description: findEntry(s)?.description ?? "",
             startTime,
-            startTimeLocal: formatLocalTime(new Date(startTime)),
+            startTimeLocal: startTime ? formatLocalTime(new Date(startTime)) : null,
             nowLocal: formatLocalDateTime(new Date()),
             previousRunLocal: previous,
+            pastDate: isToday ? null : date,
           },
           settings.customInstructions,
           localWork
         );
 
       setBusy("timer");
+      setBusyEntryKey(key);
       const at = Date.now();
       let found = false;
       try {
         const localWork = settings.useLocalWork
-          ? await loadLocalWork(new Date().setHours(0, 0, 0, 0), formatLocalTime)
+          ? await loadLocalWork(dayStart, dayStart + DAY_MS, formatLocalTime)
           : "";
         if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
         const out = await runClaude("timer", prompt(localWork), TIMER_SCHEMA, TIMER_BUDGET_USD);
         if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
         const latest = stateRef.current;
-        const current = latest.timer;
-        const stillSameTimer = current.isRunning && current.startTime === startTime;
+        const entry = findEntry(latest);
+        const stillThere =
+          entry !== null || (startTime !== null && latest.timer.startTime === startTime);
+        const description = entry?.description ?? "";
         const suggestion =
-          !out.isError && stillSameTimer
-            ? parseTimerResult(
-                out.structured,
-                findRunningEntry(current, latest.entries)?.description ?? ""
-              )
-            : null;
+          !out.isError && stillThere ? parseTimerResult(out.structured, description) : null;
         found = suggestion !== null;
-        if (suggestion) setTimerSuggestion(suggestion);
+        if (suggestion) setTimerSuggestion({ ...suggestion, entryKey: key });
         const notice =
-          manual && !out.isError && stillSameTimer && !suggestion
-            ? emptyTimerReason(
-                out.structured,
-                findRunningEntry(current, latest.entries)?.description ?? "",
-                out.deniedTools
-              )
+          manual && !out.isError && stillThere && !suggestion
+            ? emptyTimerReason(out.structured, description, out.deniedTools)
             : null;
         setLastRun({
           kind: "timer",
@@ -343,6 +361,7 @@ export function useClaudeAssist(
               ? "Suggested an addition"
               : "Nothing new to add",
           notice,
+          entryKey: key,
         });
       } catch (err) {
         const cancelled = wasCancelled(cancelledRef) || errorMessage(err) === CANCELLED;
@@ -355,11 +374,13 @@ export function useClaudeAssist(
           error: cancelled ? null : errorMessage(err),
           deniedTools: [],
           summary: cancelled ? "Cancelled" : "Failed",
+          entryKey: key,
         });
       } finally {
         setBusy(null);
+        setBusyEntryKey(null);
         setSchedule((prev) =>
-          prev && prev.startTime === startTime
+          prev && startTime && prev.startTime === startTime
             ? { ...prev, lastRunAt: at, consecutiveEmpty: found ? 0 : prev.consecutiveEmpty + 1 }
             : prev
         );
@@ -368,10 +389,16 @@ export function useClaudeAssist(
     [runClaude, schedule, settings.customInstructions, settings.useLocalWork, setBusy]
   );
 
+  const suggestForEntry = useCallback((entry: TimeEntry | null) => suggest(entry, true), [suggest]);
+
+  const timerSuggestionRef = useRef(timerSuggestion);
+  timerSuggestionRef.current = timerSuggestion;
+
   const acceptTimerSuggestion = useCallback(
     (edited: Pick<TimerSuggestion, "lines" | "updates">) => {
       const s = stateRef.current;
-      const entry = findRunningEntry(s.timer, s.entries);
+      const key = timerSuggestionRef.current?.entryKey;
+      const entry = key ? s.entries.find((e) => entryKey(e) === key) : undefined;
       const lines = edited.lines.map((l) => l.trim()).filter(Boolean);
       const updates = edited.updates
         .map((u) => ({ from: u.from, to: u.to.trim() }))
@@ -414,8 +441,8 @@ export function useClaudeAssist(
     if (nextRun === null || now < nextRun) return;
     // Don't pile up: wait until the pending suggestion is accepted or dismissed
     if (busy || timerSuggestion) return;
-    void suggestForTimer();
-  }, [now, nextRun, busy, timerSuggestion, suggestForTimer]);
+    void suggest(null, false);
+  }, [now, nextRun, busy, timerSuggestion, suggest]);
 
   // --- today / this week ---------------------------------------------------
 
@@ -478,7 +505,11 @@ export function useClaudeAssist(
         if (entries.length > 0) {
           const label = scope === "day" ? `today (${to})` : `this week (${from} to ${to})`;
           const localWork = settingsRef.current.useLocalWork
-            ? await loadLocalWork(new Date(`${from}T00:00:00`).getTime(), formatLocalDateTime)
+            ? await loadLocalWork(
+                new Date(`${from}T00:00:00`).getTime(),
+                new Date(`${to}T00:00:00`).getTime() + DAY_MS,
+                formatLocalDateTime
+              )
             : "";
           if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
           const out = await runClaude(
@@ -615,9 +646,10 @@ export function useClaudeAssist(
     busySince,
     cancelRun,
     lastRun,
+    busyEntryKey,
     timerSuggestion,
     nextTimerRunAt: nextRun,
-    suggestForTimer,
+    suggestForEntry,
     acceptTimerSuggestion,
     dismissTimerSuggestion,
     review,

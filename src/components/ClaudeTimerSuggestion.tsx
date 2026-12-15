@@ -1,24 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 
+import type { TimeEntry } from "../api/types";
 import { useApp } from "../store/context";
 import type { LineUpdate } from "../utils/claude-assist";
-import { findRunningEntry } from "../utils/running-entry";
+import { entryKey } from "../utils/running-entry";
 import { AutoGrowTextarea } from "./AutoGrowTextarea";
 import { ClaudeIcon, SourceChips, Spinner, useElapsedLabel } from "./ClaudeIcon";
 
 /**
- * Under the running timer: Claude's progress, then what it suggests adding to
- * the description: edits to existing lines and new lines, each editable.
+ * On an entry: Claude's progress, then what it suggests adding to the
+ * description: edits to existing lines and new lines, each editable.
  * Enter applies them, Esc dismisses.
  */
-export function ClaudeTimerSuggestion() {
-  const { claude, state } = useApp();
+export function ClaudeTimerSuggestion({ entry }: { entry: TimeEntry }) {
+  const { claude } = useApp();
   const [dismissedErrorAt, setDismissedErrorAt] = useState<number | null>(null);
-  const elapsed = useElapsedLabel(claude.busy === "timer" ? claude.busySince : null);
+  const key = entryKey(entry);
+  const busyHere = claude.busy === "timer" && claude.busyEntryKey === key;
+  const elapsed = useElapsedLabel(busyHere ? claude.busySince : null);
 
-  if (!state.timer.isRunning) return null;
-
-  if (claude.busy === "timer") {
+  if (busyHere) {
     return (
       <div className="motion-safe:animate-slide-down mx-3 mb-1 flex items-center gap-2 rounded-lg bg-primary/5 px-3 py-1.5 text-xs text-primary">
         <Spinner />
@@ -35,12 +36,12 @@ export function ClaudeTimerSuggestion() {
   }
 
   const suggestion = claude.timerSuggestion;
-  if (suggestion) {
+  if (suggestion?.entryKey === key) {
     // Keyed so the draft resets when a new suggestion arrives
     return (
       <SuggestionCard
         key={JSON.stringify([suggestion.lines, suggestion.updates])}
-        current={findRunningEntry(state.timer, state.entries)?.description ?? ""}
+        current={entry.description}
         lines={suggestion.lines}
         updates={suggestion.updates}
         sources={suggestion.sources}
@@ -50,7 +51,7 @@ export function ClaudeTimerSuggestion() {
     );
   }
 
-  const run = claude.lastRun;
+  const run = claude.lastRun?.entryKey === key ? claude.lastRun : null;
   if (run?.kind === "timer" && run.notice && run.at !== dismissedErrorAt) {
     return (
       <div className="motion-safe:animate-slide-down mx-3 mb-1 flex items-start gap-2 rounded-lg bg-bg px-3 py-1.5 text-xs text-text-muted">

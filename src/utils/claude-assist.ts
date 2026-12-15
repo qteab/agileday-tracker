@@ -205,14 +205,16 @@ export interface TimerPromptInput {
   projectName: string | null;
   taskName: string | null;
   description: string;
-  /** ISO start time */
-  startTime: string;
+  /** ISO start time of the running timer; null for a stopped entry */
+  startTime: string | null;
   /** Local start time "09:12" */
-  startTimeLocal: string;
+  startTimeLocal: string | null;
   /** Local "now", e.g. "2026-12-14 10:45" */
   nowLocal: string;
   /** Local time of the previous run for this timer, if any */
   previousRunLocal: string | null;
+  /** The entry's date when it isn't today, e.g. "2026-12-11" */
+  pastDate: string | null;
 }
 
 export function buildTimerPrompt(
@@ -225,14 +227,25 @@ export function buildTimerPrompt(
   const since = input.previousRunLocal
     ? `It was last checked at ${input.previousRunLocal}; only look for what happened after that.`
     : "";
-  return `You add to the description of today's entry, whose timer is running in my time tracker (AgileDay). It's ${input.nowLocal} now. I log one entry per customer per day, and the description says what I did that day.
+  const day = input.pastDate ? `on ${input.pastDate}` : "today";
+  const which = input.pastDate
+    ? `my entry for ${input.pastDate} in my time tracker`
+    : input.startTime
+      ? "today's entry, whose timer is running in my time tracker"
+      : "today's entry in my time tracker";
+  const names = `customer "${customer}", project "${input.projectName ?? "unknown"}", task "${input.taskName ?? "unknown"}"`;
+  const entryLine = input.startTime
+    ? `Timer: ${names}, started ${input.startTimeLocal ?? ""} (${input.startTime}).`
+    : `Entry: ${names}.`;
+  const window = input.pastDate ? `${day}.` : "today, from the start of the day until now.";
+  return `You add to the description of ${which} (AgileDay). It's ${input.nowLocal} now. I log one entry per customer per day, and the description says what I did that day.
 
-Timer: customer "${customer}", project "${input.projectName ?? "unknown"}", task "${input.taskName ?? "unknown"}", started ${input.startTimeLocal} (${input.startTime}).
+${entryLine}
 Current description: ${current}
 
-Find what I did for ${customer} today, from the start of the day until now, using these sources if you have them:
-1. Meetings with ${customer} today — meeting notes (e.g. Granola) or calendar (e.g. Google Calendar).
-2. Linear and ClickUp tasks belonging to ${customer} that I worked on, commented on or moved today.
+Find what I did for ${customer} ${window} Use these sources if you have them:
+1. Meetings with ${customer} ${day} — meeting notes (e.g. Granola) or calendar (e.g. Google Calendar).
+2. Linear and ClickUp tasks belonging to ${customer} that I worked on, commented on or moved ${day}.
 ${localWork ? `${LOCAL_WORK_SOURCE.replace("{customer}", customer)}\n` : ""}${since}
 Be quick: a few targeted searches, not a full review.
 
@@ -243,7 +256,7 @@ Rules:
 - ${ITEM_RULE} At most 3 new and 3 updated.
 - If the description already covers the work, or you found nothing for ${customer}, answer with no items.${instructionsBlock(customInstructions)}
 
-${localWork ? `My local work today:\n${localWork}\n\n` : ""}Answer with: add (the new items, without leading dashes; empty if nothing new), update (lines to reword: line is the existing line exactly as written, to is its new wording), sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123") and note (when add is empty, one short sentence on what you checked and why there's nothing new, e.g. "No ${customer} meetings or tasks today"; otherwise empty).`;
+${localWork ? `My local work ${day}:\n${localWork}\n\n` : ""}Answer with: add (the new items, without leading dashes; empty if nothing new), update (lines to reword: line is the existing line exactly as written, to is its new wording), sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123") and note (when add is empty, one short sentence on what you checked and why there's nothing new, e.g. "No ${customer} meetings or tasks ${day}"; otherwise empty).`;
 }
 
 export const TIMER_SCHEMA = {
@@ -587,7 +600,7 @@ export function emptyTimerReason(
   if (deniedTools.length > 0) {
     return `Claude was blocked from ${deniedTools.join(", ")}. Allow it in Settings → Claude.`;
   }
-  return "Claude found nothing new to add for today.";
+  return "Claude found nothing new to add.";
 }
 
 export interface EntrySuggestion {

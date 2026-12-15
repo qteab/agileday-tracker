@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 
 import type { TimeEntry } from "../../api/types";
 import type { TimerState } from "../../store/reducer";
-import { findRunningEntry } from "../running-entry";
+import { entryKey, findRunningEntry, runningEntryKey } from "../running-entry";
 
 const START = "2026-12-14T09:00:00";
 
@@ -44,5 +44,18 @@ describe("findRunningEntry", () => {
   it("returns null for a ClickUp task timer, which writes to its own line", () => {
     const timer = makeTimer({ clickupTask: { id: "cu1", name: "Checkout" } });
     expect(findRunningEntry(timer, [makeEntry()])).toBeNull();
+  });
+});
+
+describe("entryKey", () => {
+  it("matches the running timer's entry by project, task and day", () => {
+    expect(runningEntryKey(makeTimer())).toBe(entryKey(makeEntry()));
+    expect(entryKey(makeEntry({ taskId: undefined }))).not.toBe(entryKey(makeEntry()));
+    expect(entryKey(makeEntry({ date: "2026-12-13" }))).not.toBe(entryKey(makeEntry()));
+  });
+
+  it("has no running key without a timer or for a ClickUp task timer", () => {
+    expect(runningEntryKey(makeTimer({ isRunning: false }))).toBeNull();
+    expect(runningEntryKey(makeTimer({ clickupTask: { id: "cu1", name: "Task" } }))).toBeNull();
   });
 });

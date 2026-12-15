@@ -39,6 +39,7 @@ const timerInput: TimerPromptInput = {
   startTimeLocal: "09:00",
   nowLocal: "2026-12-14 10:30",
   previousRunLocal: null,
+  pastDate: null,
 };
 
 function entry(overrides: Partial<TimeEntry> = {}): TimeEntry {
@@ -131,6 +132,28 @@ describe("buildTimerPrompt", () => {
     expect(buildTimerPrompt({ ...timerInput, customerName: null }, "")).toContain(
       'customer "project DHL - PIL"'
     );
+  });
+
+  it("describes a stopped entry from today without a timer", () => {
+    const p = buildTimerPrompt({ ...timerInput, startTime: null, startTimeLocal: null }, "");
+    expect(p).toContain("You add to the description of today's entry in my time tracker");
+    expect(p).not.toContain("timer is running");
+    expect(p).toContain('Entry: customer "DHL", project "DHL - PIL", task "Development".');
+    expect(p).toContain("Find what I did for DHL today, from the start of the day until now");
+  });
+
+  it("looks at the entry's own day for a past entry", () => {
+    const p = buildTimerPrompt(
+      { ...timerInput, startTime: null, startTimeLocal: null, pastDate: "2026-12-11" },
+      "",
+      "Git commits:\n- repo 10:00: ENG-1 fix"
+    );
+    expect(p).toContain("You add to the description of my entry for 2026-12-11");
+    expect(p).toContain("Find what I did for DHL on 2026-12-11.");
+    expect(p).toContain("Meetings with DHL on 2026-12-11");
+    expect(p).toContain("commented on or moved on 2026-12-11");
+    expect(p).toContain("My local work on 2026-12-11:\nGit commits:");
+    expect(p).not.toContain("today");
   });
 });
 
@@ -318,9 +341,9 @@ describe("emptyTimerReason", () => {
 
   it("falls back to a plain message", () => {
     expect(emptyTimerReason({ add: [], sources: [] }, "", [])).toBe(
-      "Claude found nothing new to add for today."
+      "Claude found nothing new to add."
     );
-    expect(emptyTimerReason(null, "", [])).toBe("Claude found nothing new to add for today.");
+    expect(emptyTimerReason(null, "", [])).toBe("Claude found nothing new to add.");
   });
 });
 
