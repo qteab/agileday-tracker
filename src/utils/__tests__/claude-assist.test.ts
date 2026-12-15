@@ -19,6 +19,7 @@ import {
   parseEntriesResult,
   parseRunOutput,
   parseTimerResult,
+  emptyTimerReason,
   selectEditableEntries,
   type Drafts,
   type EntryDraft,
@@ -233,6 +234,39 @@ describe("parseRunOutput", () => {
   });
 });
 
+describe("emptyTimerReason", () => {
+  it("says when everything Claude found is already in the description", () => {
+    expect(
+      emptyTimerReason({ add: ["Weekly sync"], note: "", sources: [] }, "- Weekly sync", [])
+    ).toBe("Already in the description: Weekly sync");
+  });
+
+  it("uses Claude's note when it found nothing", () => {
+    expect(
+      emptyTimerReason(
+        { add: [], note: "  No DHL meetings or tasks since 09:12. ", sources: [] },
+        "",
+        []
+      )
+    ).toBe("No DHL meetings or tasks since 09:12.");
+  });
+
+  it("points to blocked tools when there's no note", () => {
+    expect(
+      emptyTimerReason({ add: [], note: "", sources: [] }, "", ["mcp__linear__list_issues"])
+    ).toBe("Claude was blocked from mcp__linear__list_issues. Allow it in Settings → Claude.");
+  });
+
+  it("falls back to a plain message", () => {
+    expect(emptyTimerReason({ add: [], sources: [] }, "", [])).toBe(
+      "Claude found nothing new to add since the timer started."
+    );
+    expect(emptyTimerReason(null, "", [])).toBe(
+      "Claude found nothing new to add since the timer started."
+    );
+  });
+});
+
 describe("parseTimerResult", () => {
   it("keeps new, cleaned items as separate lines", () => {
     expect(
@@ -395,7 +429,7 @@ describe("nextTimerRunAt", () => {
 
 describe("schemas", () => {
   it("require the fields the parsers read", () => {
-    expect(TIMER_SCHEMA.required).toEqual(["add", "sources"]);
+    expect(TIMER_SCHEMA.required).toEqual(["add", "sources", "note"]);
     expect(ENTRIES_SCHEMA.properties.suggestions.items.required).toEqual([
       "entryId",
       "add",

@@ -48,6 +48,23 @@ export function ClaudeTimerSuggestion() {
   }
 
   const run = claude.lastRun;
+  if (run?.kind === "timer" && run.notice && run.at !== dismissedErrorAt) {
+    return (
+      <div className="motion-safe:animate-slide-down mx-3 mb-1 flex items-start gap-2 rounded-lg bg-bg px-3 py-1.5 text-xs text-text-muted">
+        <ClaudeIcon className="mt-px h-3.5 w-3.5 shrink-0 text-primary" />
+        <span className="flex-1">{run.notice}</span>
+        <button
+          onClick={() => {
+            setDismissedErrorAt(run.at);
+          }}
+          className="hover:text-text"
+          title="Dismiss"
+        >
+          ✕
+        </button>
+      </div>
+    );
+  }
   if (run?.kind === "timer" && run.error && run.at !== dismissedErrorAt) {
     return (
       <div className="motion-safe:animate-slide-down mx-3 mb-1 flex items-center gap-2 rounded-lg bg-danger/5 px-3 py-1.5 text-xs text-danger">

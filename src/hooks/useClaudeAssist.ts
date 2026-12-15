@@ -26,6 +26,7 @@ import {
   parseEntriesResult,
   parseRunOutput,
   parseTimerResult,
+  emptyTimerReason,
   selectEditableEntries,
   type ClaudeAssistSettings,
   type Drafts,
@@ -53,6 +54,8 @@ export interface RunInfo {
   deniedTools: string[];
   /** Short human summary, e.g. "Suggested a new description" */
   summary: string;
+  /** Why a check the user asked for found nothing, shown under the timer */
+  notice?: string | null;
 }
 
 export interface EntriesRun {
@@ -105,7 +108,8 @@ export interface ClaudeAssistControls {
   timerSuggestion: TimerSuggestion | null;
   /** When the next automatic timer run is due (ms), if scheduled */
   nextTimerRunAt: number | null;
-  suggestForTimer: () => Promise<void>;
+  /** `manual` runs explain an empty result under the timer */
+  suggestForTimer: (manual?: boolean) => Promise<void>;
   /** Add `lines` (the suggestion, possibly edited) to the running entry's description */
   acceptTimerSuggestion: (lines: string[]) => void;
   dismissTimerSuggestion: () => void;
@@ -257,82 +261,94 @@ export function useClaudeAssist(
     );
   }, [timerStart]);
 
-  const suggestForTimer = useCallback(async () => {
-    const s = stateRef.current;
-    const { timer } = s;
-    if (!timer.isRunning || !timer.startTime || busyRef.current) return;
-    const startTime = timer.startTime;
-    const project = s.projects.find((p) => p.id === timer.projectId);
-    const task = s.tasks.find((t) => t.id === timer.taskId);
-    const previous =
-      schedule?.startTime === startTime && schedule.lastRunAt
-        ? formatLocalTime(new Date(schedule.lastRunAt))
-        : null;
-    const prompt = buildTimerPrompt(
-      {
-        customerName: project?.customerName ?? null,
-        projectName: project?.name ?? null,
-        taskName: task?.name ?? null,
-        description: findRunningEntry(timer, s.entries)?.description ?? "",
-        startTime,
-        startTimeLocal: formatLocalTime(new Date(startTime)),
-        nowLocal: formatLocalDateTime(new Date()),
-        previousRunLocal: previous,
-      },
-      settings.customInstructions
-    );
-
-    setBusy("timer");
-    const at = Date.now();
-    let found = false;
-    try {
-      const out = await runClaude("timer", prompt, TIMER_SCHEMA, TIMER_BUDGET_USD);
-      if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
-      const latest = stateRef.current;
-      const current = latest.timer;
-      const stillSameTimer = current.isRunning && current.startTime === startTime;
-      const suggestion =
-        !out.isError && stillSameTimer
-          ? parseTimerResult(
-              out.structured,
-              findRunningEntry(current, latest.entries)?.description ?? ""
-            )
+  const suggestForTimer = useCallback(
+    async (manual = false) => {
+      const s = stateRef.current;
+      const { timer } = s;
+      if (!timer.isRunning || !timer.startTime || busyRef.current) return;
+      const startTime = timer.startTime;
+      const project = s.projects.find((p) => p.id === timer.projectId);
+      const task = s.tasks.find((t) => t.id === timer.taskId);
+      const previous =
+        schedule?.startTime === startTime && schedule.lastRunAt
+          ? formatLocalTime(new Date(schedule.lastRunAt))
           : null;
-      found = suggestion !== null;
-      if (suggestion) setTimerSuggestion(suggestion);
-      setLastRun({
-        kind: "timer",
-        at,
-        costUsd: out.costUsd,
-        error: out.error,
-        deniedTools: out.deniedTools,
-        summary: out.isError
-          ? "Failed"
-          : suggestion
-            ? "Suggested an addition"
-            : "Nothing new to add",
-      });
-    } catch (err) {
-      const cancelled = wasCancelled(cancelledRef) || errorMessage(err) === CANCELLED;
-      // A cancelled run isn't "empty": keep the backoff where it was
-      found = cancelled;
-      setLastRun({
-        kind: "timer",
-        at,
-        costUsd: null,
-        error: cancelled ? null : errorMessage(err),
-        deniedTools: [],
-        summary: cancelled ? "Cancelled" : "Failed",
-      });
-    } finally {
-      setBusy(null);
-      setSchedule((prev) =>
-        prev && prev.startTime === startTime
-          ? { ...prev, lastRunAt: at, consecutiveEmpty: found ? 0 : prev.consecutiveEmpty + 1 }
-          : prev
+      const prompt = buildTimerPrompt(
+        {
+          customerName: project?.customerName ?? null,
+          projectName: project?.name ?? null,
+          taskName: task?.name ?? null,
+          description: findRunningEntry(timer, s.entries)?.description ?? "",
+          startTime,
+          startTimeLocal: formatLocalTime(new Date(startTime)),
+          nowLocal: formatLocalDateTime(new Date()),
+          previousRunLocal: previous,
+        },
+        settings.customInstructions
       );
-    }
-  }, [runClaude, schedule, settings.customInstructions, setBusy]);
+
+      setBusy("timer");
+      const at = Date.now();
+      let found = false;
+      try {
+        const out = await runClaude("timer", prompt, TIMER_SCHEMA, TIMER_BUDGET_USD);
+        if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
+        const latest = stateRef.current;
+        const current = latest.timer;
+        const stillSameTimer = current.isRunning && current.startTime === startTime;
+        const suggestion =
+          !out.isError && stillSameTimer
+            ? parseTimerResult(
+                out.structured,
+                findRunningEntry(current, latest.entries)?.description ?? ""
+              )
+            : null;
+        found = suggestion !== null;
+        if (suggestion) setTimerSuggestion(suggestion);
+        const notice =
+          manual && !out.isError && stillSameTimer && !suggestion
+            ? emptyTimerReason(
+                out.structured,
+                findRunningEntry(current, latest.entries)?.description ?? "",
+                out.deniedTools
+              )
+            : null;
+        setLastRun({
+          kind: "timer",
+          at,
+          costUsd: out.costUsd,
+          error: out.error,
+          deniedTools: out.deniedTools,
+          summary: out.isError
+            ? "Failed"
+            : suggestion
+              ? "Suggested an addition"
+              : "Nothing new to add",
+          notice,
+        });
+      } catch (err) {
+        const cancelled = wasCancelled(cancelledRef) || errorMessage(err) === CANCELLED;
+        // A cancelled run isn't "empty": keep the backoff where it was
+        found = cancelled;
+        setLastRun({
+          kind: "timer",
+          at,
+          costUsd: null,
+          error: cancelled ? null : errorMessage(err),
+          deniedTools: [],
+          summary: cancelled ? "Cancelled" : "Failed",
+        });
+      } finally {
+        setBusy(null);
+        setSchedule((prev) =>
+          prev && prev.startTime === startTime
+            ? { ...prev, lastRunAt: at, consecutiveEmpty: found ? 0 : prev.consecutiveEmpty + 1 }
+            : prev
+        );
+      }
+    },
+    [runClaude, schedule, settings.customInstructions, setBusy]
+  );
 
   const acceptTimerSuggestion = useCallback(
     (lines: string[]) => {

@@ -185,7 +185,7 @@ Rules:
 - ${ITEM_RULE} At most 3.
 - If the description already covers the work, or you found nothing for ${customer}, answer with no items.${instructionsBlock(customInstructions)}
 
-Answer with: add (the new items, without leading dashes; empty if nothing new) and sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123").`;
+Answer with: add (the new items, without leading dashes; empty if nothing new), sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123") and note (when add is empty, one short sentence on what you checked and why there's nothing new, e.g. "No ${customer} meetings or tasks since ${input.startTimeLocal}"; otherwise empty).`;
 }
 
 export const TIMER_SCHEMA = {
@@ -193,8 +193,9 @@ export const TIMER_SCHEMA = {
   properties: {
     add: { type: "array", items: { type: "string" } },
     sources: { type: "array", items: { type: "string" } },
+    note: { type: "string" },
   },
-  required: ["add", "sources"],
+  required: ["add", "sources", "note"],
   additionalProperties: false,
 };
 
@@ -410,6 +411,39 @@ export function parseTimerResult(
   }
   if (items.length === 0) return null;
   return { lines: items, sources: cleanSources(r["sources"]) };
+}
+
+const MAX_NOTE_CHARS = 160;
+
+/** Why a timer check came back without a suggestion, for the user. */
+export function emptyTimerReason(
+  structured: unknown,
+  currentDescription: string,
+  deniedTools: string[]
+): string {
+  const r =
+    structured && typeof structured === "object" ? (structured as Record<string, unknown>) : {};
+  const found = Array.isArray(r["add"])
+    ? r["add"]
+        .filter((a): a is string => typeof a === "string")
+        .map((a) =>
+          oneLine(a)
+            .replace(/^[-•*]\s*/, "")
+            .replace(/[;.]+$/, "")
+        )
+        .filter(Boolean)
+    : [];
+  if (found.length > 0 && found.every((item) => alreadySaid(currentDescription, item))) {
+    return `Already in the description: ${found.join(", ")}`;
+  }
+  const note = typeof r["note"] === "string" ? oneLine(r["note"]) : "";
+  if (note) {
+    return note.length > MAX_NOTE_CHARS ? `${note.slice(0, MAX_NOTE_CHARS - 1)}…` : note;
+  }
+  if (deniedTools.length > 0) {
+    return `Claude was blocked from ${deniedTools.join(", ")}. Allow it in Settings → Claude.`;
+  }
+  return "Claude found nothing new to add since the timer started.";
 }
 
 export interface EntrySuggestion {
