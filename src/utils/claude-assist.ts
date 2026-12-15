@@ -23,6 +23,8 @@ export interface ClaudeAssistSettings {
   customInstructions: string;
   /** Tools the user allowed on top of the defaults (from blocked-tool prompts) */
   extraAllowedTools: string[];
+  /** Send recent Claude Code sessions and git commits along with each run */
+  useLocalWork: boolean;
 }
 
 export const DEFAULT_ASSIST_SETTINGS: ClaudeAssistSettings = {
@@ -31,6 +33,7 @@ export const DEFAULT_ASSIST_SETTINGS: ClaudeAssistSettings = {
   model: "sonnet",
   customInstructions: "",
   extraAllowedTools: [],
+  useLocalWork: true,
 };
 
 export const INTERVAL_OPTIONS = [15, 30, 60] as const;
@@ -147,6 +150,56 @@ function instructionsBlock(customInstructions: string): string {
   return text ? `\n\nMy own instructions (follow them):\n${text}` : "";
 }
 
+const LOCAL_WORK_SOURCE =
+  "3. My local work below (my Claude Code sessions and git commits). Use it only for work that clearly belongs to {customer}, e.g. by ticket ID, repository or my instructions, and describe the outcome, not the coding session.";
+
+/** What `local_work` (Rust) returns: recent Claude Code sessions and my commits. */
+export interface LocalWork {
+  home: string;
+  sessions: {
+    title: string | null;
+    cwd: string | null;
+    branch: string | null;
+    lastPrompt: string | null;
+    lastActiveMs: number;
+  }[];
+  commits: { repo: string; commits: { atMs: number; subject: string }[] }[];
+}
+
+const MAX_LOCAL_COMMITS = 40;
+
+function clip(text: string, max: number): string {
+  const line = oneLine(text);
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/** Local work as a short text block for a prompt; empty when there is none. */
+export function formatLocalWork(
+  work: LocalWork | null,
+  formatTime: (ms: number) => string
+): string {
+  if (!work) return "";
+  const home = work.home;
+  const sessions = work.sessions.flatMap((s) => {
+    if (!s.title && !s.lastPrompt) return [];
+    const where = s.cwd
+      ? ` in ${home && s.cwd.startsWith(home) ? `~${s.cwd.slice(home.length)}` : s.cwd}`
+      : "";
+    const title = s.title ? `"${clip(s.title, 100)}"` : "Untitled session";
+    const ask = s.lastPrompt ? ` Last ask: "${clip(s.lastPrompt, 160)}"` : "";
+    return [`- ${title}${where}, last active ${formatTime(s.lastActiveMs)}.${ask}`];
+  });
+  const commits = work.commits
+    .flatMap((r) =>
+      r.commits.map((c) => `- ${r.repo} ${formatTime(c.atMs)}: ${clip(c.subject, 120)}`)
+    )
+    .slice(0, MAX_LOCAL_COMMITS);
+  const parts: string[] = [];
+  if (sessions.length > 0) parts.push("Claude Code sessions:", ...sessions);
+  if (commits.length > 0) parts.push("Git commits:", ...commits);
+  return parts.join("\n");
+}
+
 export interface TimerPromptInput {
   customerName: string | null;
   projectName: string | null;
@@ -162,7 +215,11 @@ export interface TimerPromptInput {
   previousRunLocal: string | null;
 }
 
-export function buildTimerPrompt(input: TimerPromptInput, customInstructions: string): string {
+export function buildTimerPrompt(
+  input: TimerPromptInput,
+  customInstructions: string,
+  localWork = ""
+): string {
   const customer = input.customerName || `project ${input.projectName ?? "unknown"}`;
   const current = input.description.trim() ? `"${input.description.trim()}"` : "(empty)";
   const since = input.previousRunLocal
@@ -176,7 +233,7 @@ Current description: ${current}
 Find what I did for ${customer} from ${input.startTimeLocal} until now, using these sources if you have them:
 1. Meetings with ${customer} in that window — meeting notes (e.g. Granola) or calendar (e.g. Google Calendar).
 2. Linear and ClickUp tasks belonging to ${customer} that I worked on, commented on or moved in that window.
-${since}
+${localWork ? `${LOCAL_WORK_SOURCE.replace("{customer}", customer)}\n` : ""}${since}
 Be quick: a few targeted searches, not a full review.
 
 Rules:
@@ -186,7 +243,7 @@ Rules:
 - ${ITEM_RULE} At most 3 new and 3 updated.
 - If the description already covers the work, or you found nothing for ${customer}, answer with no items.${instructionsBlock(customInstructions)}
 
-Answer with: add (the new items, without leading dashes; empty if nothing new), update (lines to reword: line is the existing line exactly as written, to is its new wording), sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123") and note (when add is empty, one short sentence on what you checked and why there's nothing new, e.g. "No ${customer} meetings or tasks since ${input.startTimeLocal}"; otherwise empty).`;
+${localWork ? `My local work since ${input.startTimeLocal}:\n${localWork}\n\n` : ""}Answer with: add (the new items, without leading dashes; empty if nothing new), update (lines to reword: line is the existing line exactly as written, to is its new wording), sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123") and note (when add is empty, one short sentence on what you checked and why there's nothing new, e.g. "No ${customer} meetings or tasks since ${input.startTimeLocal}"; otherwise empty).`;
 }
 
 export const TIMER_SCHEMA = {
@@ -228,7 +285,8 @@ function hours(minutes: number): string {
 export function buildEntriesPrompt(
   entries: PromptEntry[],
   scopeLabel: string,
-  customInstructions: string
+  customInstructions: string,
+  localWork = ""
 ): string {
   const list = entries
     .map((e) => {
@@ -246,7 +304,7 @@ ${list}
 For each entry, find what I did for that entry's customer on that date, using these sources if you have them:
 1. Meetings with the customer — meeting notes (e.g. Granola) or calendar (e.g. Google Calendar).
 2. Linear and ClickUp tasks belonging to the customer that I worked on, commented on or moved that day.
-Search once for the whole range (${range}) per source, then match results to entries by customer and date — don't search per entry.
+${localWork ? `${LOCAL_WORK_SOURCE.replace("{customer}", "that customer")}\n` : ""}Search once for the whole range (${range}) per source, then match results to entries by customer and date — don't search per entry.
 
 Rules:
 - ${INVOICE_RULES}
@@ -255,7 +313,7 @@ Rules:
 - In the rare case a customer has more than one entry on a day, put each item on the entry it fits best, once.
 - Leave entries alone when you find nothing for them; don't invent work to fill the hours.${instructionsBlock(customInstructions)}
 
-Answer with suggestions: one per entry you'd change, with entryId, add (new description items, each a short line without a leading dash) and sources (short labels of the meetings/tasks used).`;
+${localWork ? `My local work in that period:\n${localWork}\n\n` : ""}Answer with suggestions: one per entry you'd change, with entryId, add (new description items, each a short line without a leading dash) and sources (short labels of the meetings/tasks used).`;
 }
 
 export const ENTRIES_SCHEMA = {

@@ -1,4 +1,5 @@
 mod claude_runner;
+mod local_context;
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -449,6 +450,20 @@ async fn run_claude(
         .map_err(|e| e.to_string())?
 }
 
+/// Recent Claude Code sessions and the user's commits, for Claude's prompts.
+/// The app's own Claude runs are left out.
+#[tauri::command]
+async fn local_work(
+    app: tauri::AppHandle,
+    since_ms: u64,
+    until_ms: u64,
+) -> Result<local_context::LocalWork, String> {
+    let exclude = app.path().app_cache_dir().ok();
+    tokio::task::spawn_blocking(move || local_context::collect(since_ms, until_ms, exclude.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Stop the Claude run in progress. The pending `run_claude` call then fails
 /// with "Cancelled".
 #[tauri::command]
@@ -617,6 +632,7 @@ pub fn run() {
             claude_status,
             run_claude,
             cancel_claude,
+            local_work,
             set_window_layout,
             snap_window_to_tray
         ])

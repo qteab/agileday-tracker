@@ -26,6 +26,8 @@ import {
   parseEntriesResult,
   parseRunOutput,
   parseTimerResult,
+  formatLocalWork,
+  type LocalWork,
   applyTimerSuggestion,
   emptyTimerReason,
   selectEditableEntries,
@@ -144,6 +146,15 @@ interface TimerSchedule {
  * running timer's description on a schedule, and to complement today's or this
  * week's entries on request. Mounted once, in AppProvider.
  */
+/** Recent Claude Code sessions and my commits as prompt text; empty if unavailable. */
+async function loadLocalWork(sinceMs: number, formatTime: (d: Date) => string): Promise<string> {
+  const work = await invoke<LocalWork>("local_work", {
+    sinceMs: Math.floor(sinceMs),
+    untilMs: Date.now(),
+  }).catch(() => null);
+  return formatLocalWork(work, (ms) => formatTime(new Date(ms)));
+}
+
 export function useClaudeAssist(
   state: AppState,
   dispatch: React.Dispatch<AppAction>,
@@ -274,25 +285,31 @@ export function useClaudeAssist(
         schedule?.startTime === startTime && schedule.lastRunAt
           ? formatLocalTime(new Date(schedule.lastRunAt))
           : null;
-      const prompt = buildTimerPrompt(
-        {
-          customerName: project?.customerName ?? null,
-          projectName: project?.name ?? null,
-          taskName: task?.name ?? null,
-          description: findRunningEntry(timer, s.entries)?.description ?? "",
-          startTime,
-          startTimeLocal: formatLocalTime(new Date(startTime)),
-          nowLocal: formatLocalDateTime(new Date()),
-          previousRunLocal: previous,
-        },
-        settings.customInstructions
-      );
+      const prompt = (localWork: string) =>
+        buildTimerPrompt(
+          {
+            customerName: project?.customerName ?? null,
+            projectName: project?.name ?? null,
+            taskName: task?.name ?? null,
+            description: findRunningEntry(timer, s.entries)?.description ?? "",
+            startTime,
+            startTimeLocal: formatLocalTime(new Date(startTime)),
+            nowLocal: formatLocalDateTime(new Date()),
+            previousRunLocal: previous,
+          },
+          settings.customInstructions,
+          localWork
+        );
 
       setBusy("timer");
       const at = Date.now();
       let found = false;
       try {
-        const out = await runClaude("timer", prompt, TIMER_SCHEMA, TIMER_BUDGET_USD);
+        const localWork = settings.useLocalWork
+          ? await loadLocalWork(Date.parse(startTime), formatLocalTime)
+          : "";
+        if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
+        const out = await runClaude("timer", prompt(localWork), TIMER_SCHEMA, TIMER_BUDGET_USD);
         if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
         const latest = stateRef.current;
         const current = latest.timer;
@@ -348,7 +365,7 @@ export function useClaudeAssist(
         );
       }
     },
-    [runClaude, schedule, settings.customInstructions, setBusy]
+    [runClaude, schedule, settings.customInstructions, settings.useLocalWork, setBusy]
   );
 
   const acceptTimerSuggestion = useCallback(
@@ -460,9 +477,13 @@ export function useClaudeAssist(
         let suggestions: EntrySuggestion[] = [];
         if (entries.length > 0) {
           const label = scope === "day" ? `today (${to})` : `this week (${from} to ${to})`;
+          const localWork = settingsRef.current.useLocalWork
+            ? await loadLocalWork(new Date(`${from}T00:00:00`).getTime(), formatLocalDateTime)
+            : "";
+          if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
           const out = await runClaude(
             scope,
-            buildEntriesPrompt(entries, label, settingsRef.current.customInstructions),
+            buildEntriesPrompt(entries, label, settingsRef.current.customInstructions, localWork),
             ENTRIES_SCHEMA,
             ENTRIES_BUDGET_USD[scope]
           );

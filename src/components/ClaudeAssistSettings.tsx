@@ -132,6 +132,34 @@ export function ClaudeAssistSettings() {
         </p>
       )}
 
+      {/* Local work */}
+      <div className="flex items-center gap-3">
+        <div className="flex-1">
+          <div className="text-xs font-medium text-text">
+            Use my Claude Code sessions and commits
+          </div>
+          <div className="text-[10px] text-text-muted">
+            Titles and last prompts of recent sessions, and your git commits in their repos. Read on
+            this Mac and sent with Claude&apos;s request; Claude gets no file access.
+          </div>
+        </div>
+        <button
+          role="switch"
+          aria-checked={settings.useLocalWork}
+          aria-label="Use my Claude Code sessions and commits"
+          onClick={() => void claude.updateSettings({ useLocalWork: !settings.useLocalWork })}
+          className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${
+            settings.useLocalWork ? "bg-primary" : "bg-border"
+          }`}
+        >
+          <span
+            className={`absolute top-1 left-1 h-4 w-4 rounded-full bg-white shadow transition-transform ${
+              settings.useLocalWork ? "translate-x-4" : ""
+            }`}
+          />
+        </button>
+      </div>
+
       {/* Model */}
       <div className="flex items-center gap-3">
         <span className="flex-1 text-xs font-medium text-text">Model</span>

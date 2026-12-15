@@ -19,6 +19,8 @@ import {
   parseEntriesResult,
   parseRunOutput,
   parseTimerResult,
+  formatLocalWork,
+  type LocalWork,
   applyTimerSuggestion,
   emptyTimerReason,
   selectEditableEntries,
@@ -117,10 +119,53 @@ describe("buildTimerPrompt", () => {
     expect(p).toContain("Start with the ticket ID");
   });
 
+  it("adds local work as a source only when there is some", () => {
+    const p = buildTimerPrompt(timerInput, "", "Git commits:\n- repo 10:00: ENG-1 fix");
+    expect(p).toContain("3. My local work below");
+    expect(p).toContain("My local work since 09:00:\nGit commits:\n- repo 10:00: ENG-1 fix");
+    expect(buildTimerPrompt(timerInput, "")).not.toContain("local work");
+  });
+
   it("falls back to the project when the customer is unknown", () => {
     expect(buildTimerPrompt({ ...timerInput, customerName: null }, "")).toContain(
       'customer "project DHL - PIL"'
     );
+  });
+});
+
+describe("formatLocalWork", () => {
+  const work: LocalWork = {
+    home: "/Users/me",
+    sessions: [
+      {
+        title: "ENG-117 Assessment revision inactive dates",
+        cwd: "/Users/me/work/bvb-phoenix",
+        branch: "main",
+        lastPrompt: "Shorten   the PR\ndescription",
+        lastActiveMs: 2,
+      },
+      { title: null, cwd: null, branch: null, lastPrompt: null, lastActiveMs: 1 },
+    ],
+    commits: [
+      { repo: "bvb-phoenix", commits: [{ atMs: 3, subject: "ENG-117 keep inactive dates" }] },
+    ],
+  };
+  const time = (ms: number) => `t${ms}`;
+
+  it("lists sessions and commits briefly", () => {
+    expect(formatLocalWork(work, time)).toBe(
+      [
+        "Claude Code sessions:",
+        '- "ENG-117 Assessment revision inactive dates" in ~/work/bvb-phoenix, last active t2. Last ask: "Shorten the PR description"',
+        "Git commits:",
+        "- bvb-phoenix t3: ENG-117 keep inactive dates",
+      ].join("\n")
+    );
+  });
+
+  it("is empty without any local work", () => {
+    expect(formatLocalWork(null, time)).toBe("");
+    expect(formatLocalWork({ home: "", sessions: [], commits: [] }, time)).toBe("");
   });
 });
 
@@ -157,6 +202,18 @@ describe("buildEntriesPrompt", () => {
     expect(p).toContain("Use ticket IDs");
     expect(p).toContain("one entry per customer per day");
     expect(p).toContain("Only add. Never repeat, reword or replace");
+  });
+
+  it("adds local work as a source only when there is some", () => {
+    const p = buildEntriesPrompt(
+      entries,
+      "this week",
+      "",
+      "Git commits:\n- repo 2026-12-14 10:00: ENG-1 fix"
+    );
+    expect(p).toContain("3. My local work below");
+    expect(p).toContain("My local work in that period:\nGit commits:");
+    expect(buildEntriesPrompt(entries, "this week", "")).not.toContain("local work");
   });
 
   it("asks for brief items that keep the ticket ID", () => {
