@@ -36,8 +36,8 @@ export const DEFAULT_ASSIST_SETTINGS: ClaudeAssistSettings = {
 export const INTERVAL_OPTIONS = [15, 30, 60] as const;
 
 /** Spend caps per run, passed to `claude --max-budget-usd`. */
-export const TIMER_BUDGET_USD = 0.5;
-export const ENTRIES_BUDGET_USD = { day: 1, week: 2 } as const;
+export const TIMER_BUDGET_USD = 1.5;
+export const ENTRIES_BUDGET_USD = { day: 4, week: 8 } as const;
 export const RUN_TIMEOUT_SECS = { timer: 300, day: 420, week: 900 } as const;
 
 // ---------------------------------------------------------------------------
