@@ -89,10 +89,11 @@ describe("allowlist", () => {
 });
 
 describe("buildTimerPrompt", () => {
-  it("scopes the search to the customer and the timer window", () => {
+  it("scopes the search to the customer and today", () => {
     const p = buildTimerPrompt(timerInput, "");
     expect(p).toContain('customer "DHL"');
-    expect(p).toContain("Find what I did for DHL from 09:00 until now");
+    expect(p).toContain("Find what I did for DHL today, from the start of the day until now");
+    expect(p).not.toContain("from 09:00");
     expect(p).toContain("Meetings with DHL");
     expect(p).toContain("Linear and ClickUp tasks belonging to DHL");
     expect(p).toContain('Current description: "Release planning"');
@@ -122,7 +123,7 @@ describe("buildTimerPrompt", () => {
   it("adds local work as a source only when there is some", () => {
     const p = buildTimerPrompt(timerInput, "", "Git commits:\n- repo 10:00: ENG-1 fix");
     expect(p).toContain("3. My local work below");
-    expect(p).toContain("My local work since 09:00:\nGit commits:\n- repo 10:00: ENG-1 fix");
+    expect(p).toContain("My local work today:\nGit commits:\n- repo 10:00: ENG-1 fix");
     expect(buildTimerPrompt(timerInput, "")).not.toContain("local work");
   });
 
@@ -317,11 +318,9 @@ describe("emptyTimerReason", () => {
 
   it("falls back to a plain message", () => {
     expect(emptyTimerReason({ add: [], sources: [] }, "", [])).toBe(
-      "Claude found nothing new to add since the timer started."
+      "Claude found nothing new to add for today."
     );
-    expect(emptyTimerReason(null, "", [])).toBe(
-      "Claude found nothing new to add since the timer started."
-    );
+    expect(emptyTimerReason(null, "", [])).toBe("Claude found nothing new to add for today.");
   });
 });
 

@@ -225,14 +225,14 @@ export function buildTimerPrompt(
   const since = input.previousRunLocal
     ? `It was last checked at ${input.previousRunLocal}; only look for what happened after that.`
     : "";
-  return `You add to the description of a running timer in my time tracker (AgileDay). It's ${input.nowLocal} now. I log one entry per customer per day, and the description says what I did that day.
+  return `You add to the description of today's entry, whose timer is running in my time tracker (AgileDay). It's ${input.nowLocal} now. I log one entry per customer per day, and the description says what I did that day.
 
 Timer: customer "${customer}", project "${input.projectName ?? "unknown"}", task "${input.taskName ?? "unknown"}", started ${input.startTimeLocal} (${input.startTime}).
 Current description: ${current}
 
-Find what I did for ${customer} from ${input.startTimeLocal} until now, using these sources if you have them:
-1. Meetings with ${customer} in that window — meeting notes (e.g. Granola) or calendar (e.g. Google Calendar).
-2. Linear and ClickUp tasks belonging to ${customer} that I worked on, commented on or moved in that window.
+Find what I did for ${customer} today, from the start of the day until now, using these sources if you have them:
+1. Meetings with ${customer} today — meeting notes (e.g. Granola) or calendar (e.g. Google Calendar).
+2. Linear and ClickUp tasks belonging to ${customer} that I worked on, commented on or moved today.
 ${localWork ? `${LOCAL_WORK_SOURCE.replace("{customer}", customer)}\n` : ""}${since}
 Be quick: a few targeted searches, not a full review.
 
@@ -243,7 +243,7 @@ Rules:
 - ${ITEM_RULE} At most 3 new and 3 updated.
 - If the description already covers the work, or you found nothing for ${customer}, answer with no items.${instructionsBlock(customInstructions)}
 
-${localWork ? `My local work since ${input.startTimeLocal}:\n${localWork}\n\n` : ""}Answer with: add (the new items, without leading dashes; empty if nothing new), update (lines to reword: line is the existing line exactly as written, to is its new wording), sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123") and note (when add is empty, one short sentence on what you checked and why there's nothing new, e.g. "No ${customer} meetings or tasks since ${input.startTimeLocal}"; otherwise empty).`;
+${localWork ? `My local work today:\n${localWork}\n\n` : ""}Answer with: add (the new items, without leading dashes; empty if nothing new), update (lines to reword: line is the existing line exactly as written, to is its new wording), sources (short labels of the meetings/tasks you used, e.g. "Meeting: DHL weekly sync", "LIN-123") and note (when add is empty, one short sentence on what you checked and why there's nothing new, e.g. "No ${customer} meetings or tasks today"; otherwise empty).`;
 }
 
 export const TIMER_SCHEMA = {
@@ -587,7 +587,7 @@ export function emptyTimerReason(
   if (deniedTools.length > 0) {
     return `Claude was blocked from ${deniedTools.join(", ")}. Allow it in Settings → Claude.`;
   }
-  return "Claude found nothing new to add since the timer started.";
+  return "Claude found nothing new to add for today.";
 }
 
 export interface EntrySuggestion {

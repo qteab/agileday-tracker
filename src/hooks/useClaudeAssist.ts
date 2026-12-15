@@ -306,7 +306,7 @@ export function useClaudeAssist(
       let found = false;
       try {
         const localWork = settings.useLocalWork
-          ? await loadLocalWork(Date.parse(startTime), formatLocalTime)
+          ? await loadLocalWork(new Date().setHours(0, 0, 0, 0), formatLocalTime)
           : "";
         if (wasCancelled(cancelledRef)) throw new Error(CANCELLED);
         const out = await runClaude("timer", prompt(localWork), TIMER_SCHEMA, TIMER_BUDGET_USD);
