@@ -24,7 +24,8 @@
         "visible": false,
         "hiddenTitle": true,
         "titleBarStyle": "Overlay",
-        "skipTaskbar": true
+        "skipTaskbar": true,
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {

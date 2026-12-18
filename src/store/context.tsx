@@ -36,6 +36,7 @@ import {
 } from "../api/clickup";
 import type { ApiProvider, MyProjectInfo } from "../api/provider";
 import type { Project, TimeEntry } from "../api/types";
+import { useClaudeAssist, type ClaudeAssistControls } from "../hooks/useClaudeAssist";
 import { addDays } from "../utils/date-range";
 import { applyTheme, watchSystemTheme } from "../utils/theme";
 import { loadDisplayPrefs } from "./display-store";
@@ -55,6 +56,7 @@ interface AppContextValue {
   isAuthLoading: boolean;
   logout: () => Promise<void>;
   onLogin: (auth: AuthState) => void;
+  claude: ClaudeAssistControls;
   /** Re-run the full data load (entries, flex entries, holidays). */
   resync: () => void;
   /** ClickUp API client; null when ClickUp isn't connected. */
@@ -112,6 +114,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const resync = useCallback(() => {
+    setSyncCounter((c) => c + 1);
+  }, []);
+  const claude = useClaudeAssist(state, dispatch, api, resync);
+
   function onLogin(auth: AuthState) {
     dispatch({ type: "SET_ERROR", payload: null });
     setAuthState(auth);
@@ -162,9 +169,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         isAuthLoading,
         logout,
         onLogin,
-        resync: () => {
-          setSyncCounter((n) => n + 1);
-        },
+        claude,
+        resync,
         clickupClient,
       }}
     >

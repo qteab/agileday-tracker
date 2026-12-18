@@ -3,6 +3,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 
 import { AllocationView } from "./components/AllocationView";
+import { ClaudeFillModal } from "./components/ClaudeFillModal";
+import { ClaudeIcon, Spinner } from "./components/ClaudeIcon";
 import { ClickUpBanner } from "./components/ClickUp";
 import { Fab } from "./components/Fab";
 import { FinalizeView } from "./components/FinalizeView";
@@ -37,6 +39,33 @@ export function App() {
   return <AuthenticatedApp />;
 }
 
+/** Title-bar entry to the Claude review: spins while Claude works, dots when results wait. */
+function ClaudeButton({ onClick }: { onClick: () => void }) {
+  const { claude } = useApp();
+  const working = claude.busy === "day" || claude.busy === "week";
+  const ready = claude.review.status === "ready" && Object.keys(claude.review.drafts).length > 0;
+  const title = working
+    ? "Claude is reading your meetings and tasks…"
+    : ready
+      ? "Claude has additions for you to review"
+      : "Add to descriptions with Claude";
+  return (
+    <button
+      onClick={onClick}
+      className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-bg ${
+        working || ready ? "text-primary" : "text-text-muted hover:text-primary"
+      }`}
+      title={title}
+      aria-label={title}
+    >
+      {working ? <Spinner className="h-4 w-4" /> : <ClaudeIcon />}
+      {ready && !working && (
+        <span className="motion-safe:animate-pop-in absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-primary ring-2 ring-bg-card" />
+      )}
+    </button>
+  );
+}
+
 function AuthenticatedApp() {
   const { state, dispatch } = useApp();
   useTrayTimerListeners();
@@ -45,6 +74,7 @@ function AuthenticatedApp() {
   const [settingsPage, setSettingsPage] = useState<SettingsPage | null>(null);
   const [showFinalize, setShowFinalize] = useState(false);
   const [showFlex, setShowFlex] = useState(false);
+  const [showClaudeFill, setShowClaudeFill] = useState(false);
 
   function openSettings(page: SettingsPage | null = null) {
     setShowFinalize(false);
@@ -126,6 +156,11 @@ function AuthenticatedApp() {
           QTE Time Tracker
         </button>
         <div className="flex items-center justify-end gap-1">
+          <ClaudeButton
+            onClick={() => {
+              setShowClaudeFill(true);
+            }}
+          />
           <button
             onClick={() => {
               closeSettings();
@@ -168,6 +203,18 @@ function AuthenticatedApp() {
           </button>
         </div>
       </div>
+
+      {showClaudeFill && (
+        <ClaudeFillModal
+          onClose={() => {
+            setShowClaudeFill(false);
+          }}
+          onOpenSettings={() => {
+            setShowClaudeFill(false);
+            openSettings("integrations");
+          }}
+        />
+      )}
 
       {/* Update banner */}
       <UpdateChecker />

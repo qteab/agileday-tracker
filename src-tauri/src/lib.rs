@@ -1,3 +1,6 @@
+mod claude_runner;
+mod local_context;
+
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::Mutex;
@@ -410,6 +413,64 @@ fn set_window_layout(
     Ok(())
 }
 
+#[derive(serde::Serialize)]
+struct ClaudeStatus {
+    path: String,
+    version: String,
+}
+
+/// Find Claude Code and report its version. `refresh` re-runs the search.
+#[tauri::command]
+async fn claude_status(refresh: bool) -> Result<ClaudeStatus, String> {
+    tokio::task::spawn_blocking(move || {
+        let install = claude_runner::find_claude(refresh)?;
+        let version = claude_runner::claude_version(&install)?;
+        Ok(ClaudeStatus {
+            path: install.path,
+            version,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Run Claude Code headless and return its JSON result. See `claude_runner.rs`.
+#[tauri::command]
+async fn run_claude(
+    app: tauri::AppHandle,
+    request: claude_runner::RunRequest,
+) -> Result<String, String> {
+    let work_dir = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("claude-runs");
+    tokio::task::spawn_blocking(move || claude_runner::run(&request, &work_dir))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Recent Claude Code sessions and the user's commits, for Claude's prompts.
+/// The app's own Claude runs are left out.
+#[tauri::command]
+async fn local_work(
+    app: tauri::AppHandle,
+    since_ms: u64,
+    until_ms: u64,
+) -> Result<local_context::LocalWork, String> {
+    let exclude = app.path().app_cache_dir().ok();
+    tokio::task::spawn_blocking(move || local_context::collect(since_ms, until_ms, exclude.as_deref()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Stop the Claude run in progress. The pending `run_claude` call then fails
+/// with "Cancelled".
+#[tauri::command]
+fn cancel_claude() {
+    claude_runner::cancel();
+}
+
 #[tauri::command]
 fn snap_window_to_tray(app: tauri::AppHandle) -> Result<(), String> {
     position_window_under_tray(&app)
@@ -568,6 +629,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             wait_for_oauth_callback,
             set_timer_status,
+            claude_status,
+            run_claude,
+            cancel_claude,
+            local_work,
             set_window_layout,
             snap_window_to_tray
         ])

@@ -25,10 +25,12 @@ import { saveVacationConfig, type VacationConfig } from "../store/vacation-store
 import { formatFlexMinutes } from "../utils/flex";
 import { formatVacationDays } from "../utils/vacation";
 import { fmtDate } from "../utils/week";
+import { ClaudeAssistSettings } from "./ClaudeAssistSettings";
+import { ClaudeIcon } from "./ClaudeIcon";
 import { ClickUpLogo } from "./ClickUp";
 import { Dropdown } from "./Dropdown";
 
-export type SettingsPage = "flex" | "vacation" | "menubar" | "list" | "clickup";
+export type SettingsPage = "flex" | "vacation" | "menubar" | "list" | "clickup" | "integrations";
 
 interface SettingsViewProps {
   onBack: () => void;
@@ -42,6 +44,7 @@ const PAGE_TITLES: Record<SettingsPage, string> = {
   menubar: "Menu bar",
   list: "Entry list",
   clickup: "ClickUp",
+  integrations: "Claude",
 };
 
 export function SettingsView({ onBack, initialPage = null }: SettingsViewProps) {
@@ -84,6 +87,7 @@ export function SettingsView({ onBack, initialPage = null }: SettingsViewProps) 
         {page === "menubar" && <MenuBarSettings />}
         {page === "list" && <ListSettings />}
         {page === "clickup" && <ClickUpSettings />}
+        {page === "integrations" && <ClaudeSettings />}
       </div>
     </div>
   );
@@ -418,6 +422,15 @@ function SettingsMenu({
                 : `${clickUpAccounts} accounts`
           }
           onClick={open("clickup")}
+        />
+        <PageRow
+          label="Claude"
+          icon={
+            <span className="flex shrink-0 text-primary">
+              <ClaudeIcon className="h-5 w-5" />
+            </span>
+          }
+          onClick={open("integrations")}
         />
       </MenuSection>
 
@@ -1188,6 +1201,14 @@ function ClickUpSettings() {
         Use + → ClickUp task to track a task from any connected account. Its time is logged in
         ClickUp and added to the AgileDay entry for the project you pick.
       </p>
+    </div>
+  );
+}
+
+function ClaudeSettings() {
+  return (
+    <div className="space-y-4 px-4 py-4">
+      <ClaudeAssistSettings />
     </div>
   );
 }

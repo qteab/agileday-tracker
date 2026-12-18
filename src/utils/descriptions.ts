@@ -15,3 +15,21 @@ export function joinDescriptions(lines: string[]): string {
   if (nonEmpty.length === 1) return `- ${nonEmpty[0]}`;
   return nonEmpty.map((l) => `- ${l}`).join("\n");
 }
+
+/** Append `incoming` as a bullet line unless the description already has it. */
+export function mergeDescriptions(existing: string, incoming: string): string {
+  if (!incoming) return existing;
+  if (!existing) return `- ${incoming}`;
+
+  const existingLines = existing
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const normalize = (line: string) => (line.startsWith("- ") ? line.slice(2) : line);
+  const incomingNormalized = normalize(incoming);
+  if (existingLines.some((l) => normalize(l) === incomingNormalized)) return existing;
+
+  const prefixed = existingLines.map((l) => (l.startsWith("- ") ? l : `- ${l}`));
+  prefixed.push(`- ${incomingNormalized}`);
+  return prefixed.join("\n");
+}

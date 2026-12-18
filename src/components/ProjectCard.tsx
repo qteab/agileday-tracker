@@ -8,6 +8,8 @@ import { posthogClient } from "../posthog";
 import { useApp, useApi } from "../store/context";
 import { splitDescriptions, joinDescriptions } from "../utils/descriptions";
 import { isEntryLockedInList } from "../utils/entry-lock";
+import { ClaudeIcon } from "./ClaudeIcon";
+import { ClaudeTimerSuggestion } from "./ClaudeTimerSuggestion";
 import { Collapsible } from "./Collapsible";
 import {
   parseDurationInput,
@@ -139,7 +141,7 @@ export function ProjectCard({
   autoCollapsed = false,
   clickupMinutes,
 }: ProjectCardProps) {
-  const { state, dispatch, resync } = useApp();
+  const { state, dispatch, resync, claude } = useApp();
   const api = useApi();
   const {
     isRunning,
@@ -971,6 +973,23 @@ export function ProjectCard({
             </svg>
             <span>No description — the customer sees this on the invoice</span>
           </div>
+        )}
+
+        {(isThisRunning || isEditable) && (
+          <>
+            <ClaudeTimerSuggestion entry={entry} />
+            <div className="flex justify-end px-3 pb-1">
+              <button
+                onClick={() => void claude.suggestForEntry(entry)}
+                disabled={claude.busy !== null}
+                title="Ask Claude what to add, from the customer's meetings and Linear/ClickUp tasks"
+                className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-text-muted transition-colors hover:bg-bg hover:text-primary disabled:opacity-40"
+              >
+                <ClaudeIcon className="h-3.5 w-3.5" />
+                Suggest
+              </button>
+            </div>
+          </>
         )}
 
         {/* Sync status indicators */}

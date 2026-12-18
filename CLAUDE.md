@@ -34,7 +34,7 @@ macOS menu bar time tracker that syncs to AgileDay. Tauri v2 (Rust) shell + Reac
 
 ### Three layers
 
-1. **Tauri shell** (`src-tauri/src/lib.rs`) — system tray menu (Show, Sync, New, Stop, Quit), window lifecycle (show/hide, Dock visibility toggle), localhost OAuth callback server, plugin registration
+1. **Tauri shell** (`src-tauri/src/lib.rs`) — system tray menu (Show, Sync, New, Stop, Quit), window lifecycle (show/hide, Dock visibility toggle), localhost OAuth callback server, plugin registration. Rust tests: `cd src-tauri && cargo test --lib`. `src-tauri/src/claude_runner.rs` runs Claude Code headless (read-only connector tools only) for the Claude assistant, driven by `src/hooks/useClaudeAssist.ts` with pure logic in `src/utils/claude-assist.ts`
 2. **React frontend** (`src/`) — UI components, state via Context+useReducer, timer logic
 3. **API abstraction** (`src/api/provider.ts`) — `ApiProvider` interface with two implementations:
    - `mock-core.ts` → in-memory storage, seeded data, testable via injectable `EntryStore` (tests only)
@@ -103,6 +103,7 @@ Secrets: `TAURI_SIGNING_PRIVATE_KEY` (Tauri-generated key for update signing).
 - **Submitted entries are locked** — can't edit in the app, only via AgileDay web. Play button still works (starts new today entry). Auto-submit is the exception: while it is on, SUBMITTED stays editable (APPROVED never does).
 - **Projects filtered by allocation** — default shows only projects user is allocated to. Search bar searches all active projects.
 - **Continue button always starts as today** — date changes only via AgileDay.
+- **Claude assistant only adds** — it appends lines to descriptions (never rewrites), and the user edits/approves every line before it's saved.
 - **Window close hides, doesn't quit** — quit only via tray menu. App shows in Dock/Cmd+Tab when window is visible.
 
 ## Specs

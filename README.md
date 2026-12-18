@@ -96,6 +96,19 @@ Click the teddy bear icon in the menu bar to access:
 
 Click the **gear icon** (top-right corner) or use the tray menu → **Settings**. From here you can see your account info and sign out.
 
+### Let Claude write your descriptions
+
+The app can use [Claude Code](https://claude.com/claude-code) to fill in descriptions from each customer's **meetings** (Granola, Google Calendar) and **Linear/ClickUp tasks**. You need Claude Code installed and signed in with your claude.ai account, with those connectors connected. Claude only reads from them and only uses what belongs to the entry's customer. For entries it only **adds** lines; for the running timer it can also reword a line when a ticket moved on. You can edit every line before anything is saved.
+
+**Claude assistant** (Settings → Claude):
+
+- **Today / this week:** click the ✦ icon in the title bar, pick **Today** or **This week**, and **Find what's missing**. You get one card per entry (usually one per customer per day): the existing lines, then Claude's new lines as editable fields. Fix the wording, press **Enter** for another line, **Backspace** on an empty line to remove it, untick entries you don't want, then **Add** (⌘↵). Only the new lines are appended in AgileDay. It runs in the background — close the window and the ✦ icon spins while Claude works and gets a dot when the results are ready. **Cancel** stops a run. Submitted entries and absences are skipped.
+- **Timer suggestions:** turn on **Suggest additions for the timer** and Claude checks every 15/30/60 minutes while a timer runs, looking at that customer's whole day (not just since the timer started), then shows its changes under the timer as editable lines: **+** for a new line, **~** for a reworded one (the old wording struck through). **Enter** applies them, **Esc** dismisses. It waits longer after checks that found nothing new. While a suggestion is waiting and the window is hidden, later checks add to it and reword its lines instead of starting over. Click **Suggest** on any entry you can still edit to check right away; for an earlier day it looks at that day.
+- **Your instructions:** language, style, and which Linear teams or ClickUp spaces belong to which customer (e.g. `DHL = Linear team "PIL"`). Used for every suggestion.
+- **Local work:** with **Use my Claude Code sessions and commits** on (default), the app reads the titles and last prompts of your recent Claude Code sessions and your own git commits in their repos, and sends a short summary with each run. Claude itself still gets no file access.
+- **Model and cost:** Sonnet by default (Haiku is cheaper, Opus more thorough). Each run has a spending cap ($1.50 for a timer check, $4 for a day, $8 for a week), counted at API list price; on a Claude subscription it counts against your usage limits instead of being billed. The last run's cost is shown in Settings.
+- **Tools:** Claude runs with no shell or file access and can only call the read-only connector tools the app allows. If it was blocked from a tool it needed, Settings lists it with an **Allow** button (read-only tools only).
+
 ## Updates
 
 The app checks for updates automatically when you open it. If a new version is available, you'll see a banner at the top with an **Update** button. Click it to install — the app restarts with the new version.

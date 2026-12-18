@@ -14,6 +14,7 @@ The Rust layer handles:
 - **Timer status**: `set_timer_status` Tauri command updates tray menu text and button states (also carries the inactivity prefs)
 - **Tray tick**: a 1-second background task keeps the menu bar timer advancing while the window is hidden. It reads state on its own thread but hands the actual tray update (`apply_tray_state`) to `run_on_main_thread`. Tray/menu setters called off the main thread block until the main thread runs them, so calling `apply_tray_state` (which holds locks across those setters) from the tick thread deadlocks against `set_timer_status` and freezes the app. Never update the tray from a background thread.
 - **Inactivity detection**: while a timer runs and the feature is enabled, the 1-second tray tick reads system-wide idle via `CGEventSourceSecondsSinceLastEventType` (CoreGraphics FFI, no permission prompt). Past the threshold it shows a red status-dot icon (`tray-inactive.png`) + "You've been inactive for Hh Mm" title, and emits an `inactivity` event. Detection is Rust-owned because the WebView can't see input outside its own (usually hidden) window.
+- **Claude runner** (`src-tauri/src/claude_runner.rs`): runs Claude Code headless (`claude -p`) for the Claude assistant. Finds the CLI through the user's login shell (`$SHELL -ilc`, since GUI apps don't get the shell PATH) with fallbacks, and runs it locked down: `--tools ToolSearch` (no other built-in tools; connector tools stay deferred), `--permission-mode dontAsk` + `--allowedTools` (read-only connector tools from the frontend), hooks disabled, empty working dir in the app cache, `--no-session-persistence`, `--max-budget-usd`, `--json-schema` for structured output, one run at a time, with a timeout. Commands: `claude_status`, `run_claude`.
 - **Plugin registration**: store, shell, http (with `unsafe-headers`), deep-link, updater, process, log
 
 Communication between Rust and React uses Tauri events (`sync-data`, `tray-stop-timer`, `tray-continue-last`, `tray-open-settings`, `tray-open-finalize`, `inactivity`) and Tauri commands (`invoke`).
@@ -51,6 +52,16 @@ and is memoised **per provider instance**, so the page-the-whole-catalogue cost
 is paid once per session and only on first use. It resolves to `[]` on any
 failure, which is what keeps `getTasks` degrading to the project's own tasks
 instead of breaking when an undocumented endpoint changes.
+
+## Claude Assistant
+
+`src/hooks/useClaudeAssist.ts` (mounted in `AppProvider`, exposed as `claude` on the context) drives it; prompts, schemas, result parsing, the schedule and the tool allowlist are pure functions in `src/utils/claude-assist.ts`. Settings persist in `claude-assist.json` (`src/store/claude-assist-store.ts`).
+
+- **Additive only.** Users log one entry per customer per day, so Claude never rewrites a description: it returns items to add (`add: string[]`), which are deduplicated against what's there.
+- **Timer**: while a timer runs and auto mode is on, a run is due one interval after start, then one interval after each run, doubling (up to 4×) after runs with nothing new. No run while one is busy or a suggestion is pending. The result (`TimerSuggestion.addition`) is shown as an editable line (`ClaudeTimerSuggestion`) and appended with `appendToDescription` only if it's still the same timer.
+- **Today / this week** (`ClaudeFillModal`): the review lives in the hook (`review`: idle → running → ready → applying → applied, or error), so closing the modal keeps the run and the edits; the title-bar ✦ spins while busy and shows a dot when results wait. `startReview` fetches fresh entries, keeps editable work entries (`selectEditableEntries`: not SUBMITTED/APPROVED, not `summary-`, not ABSENCE/IDLE) and asks Claude for missing items. Suggestions become editable drafts (`draftsFromSuggestions`); `applyReview` takes `pendingChanges` (selected drafts, edited lines, minus what's already there), re-reads entries, merges with `mergeDescriptions` before PATCHing, then resyncs.
+- **Cancel**: `cancelRun` → `cancel_claude` kills the `claude` process (`claude_runner::cancel`); the run resolves as "Cancelled" and the review goes back to idle.
+- Blocked tools come back in `permission_denials`; Settings offers **Allow** for read-only-looking ones (`isReadOnlyTool`), stored in `extraAllowedTools`.
 
 ## State Management
 
