@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ApiProvider } from "../api/provider";
@@ -25,7 +26,7 @@ import {
   nextTimerRunAt,
   parseEntriesResult,
   parseRunOutput,
-  parseTimerResult,
+  mergeTimerResult,
   formatLocalWork,
   type LocalWork,
   applyTimerSuggestion,
@@ -276,6 +277,10 @@ export function useClaudeAssist(
   // --- timer -----------------------------------------------------------------
 
   const timerStart = state.timer.isRunning ? state.timer.startTime : null;
+  const timerSuggestionRef = useRef(timerSuggestion);
+  timerSuggestionRef.current = timerSuggestion;
+  const waitingFor = (key: string) =>
+    timerSuggestionRef.current?.entryKey === key ? timerSuggestionRef.current : null;
 
   // New timer → fresh schedule
   useEffect(() => {
@@ -304,6 +309,7 @@ export function useClaudeAssist(
       const isToday = date === fmtDate(new Date());
       const dayStart = new Date(`${date}T00:00:00`).getTime();
       const findEntry = (st: AppState) => st.entries.find((e) => entryKey(e) === key) ?? null;
+      const waiting = waitingFor(key);
       const previous =
         startTime && schedule?.startTime === startTime && schedule.lastRunAt
           ? formatLocalTime(new Date(schedule.lastRunAt))
@@ -320,6 +326,7 @@ export function useClaudeAssist(
             nowLocal: formatLocalDateTime(new Date()),
             previousRunLocal: previous,
             pastDate: isToday ? null : date,
+            waitingLines: waiting ? [...waiting.lines, ...waiting.updates.map((u) => u.to)] : [],
           },
           settings.customInstructions,
           localWork
@@ -342,7 +349,9 @@ export function useClaudeAssist(
           entry !== null || (startTime !== null && latest.timer.startTime === startTime);
         const description = entry?.description ?? "";
         const suggestion =
-          !out.isError && stillThere ? parseTimerResult(out.structured, description) : null;
+          !out.isError && stillThere
+            ? mergeTimerResult(out.structured, description, waitingFor(key))
+            : null;
         found = suggestion !== null;
         if (suggestion) setTimerSuggestion({ ...suggestion, entryKey: key });
         const notice =
@@ -391,9 +400,6 @@ export function useClaudeAssist(
 
   const suggestForEntry = useCallback((entry: TimeEntry | null) => suggest(entry, true), [suggest]);
 
-  const timerSuggestionRef = useRef(timerSuggestion);
-  timerSuggestionRef.current = timerSuggestion;
-
   const acceptTimerSuggestion = useCallback(
     (edited: Pick<TimerSuggestion, "lines" | "updates">) => {
       const s = stateRef.current;
@@ -438,10 +444,18 @@ export function useClaudeAssist(
   }, [nextRun]);
 
   useEffect(() => {
-    if (nextRun === null || now < nextRun) return;
-    // Don't pile up: wait until the pending suggestion is accepted or dismissed
-    if (busy || timerSuggestion) return;
-    void suggest(null, false);
+    if (nextRun === null || now < nextRun || busy) return;
+    if (!timerSuggestion) {
+      void suggest(null, false);
+      return;
+    }
+    if (timerSuggestion.entryKey !== runningEntryKey(stateRef.current.timer)) return;
+    // Add to a waiting suggestion only while the window is hidden, never while it's being edited
+    void getCurrentWindow()
+      .isVisible()
+      .then((visible) => {
+        if (!visible) void suggest(null, false);
+      });
   }, [now, nextRun, busy, timerSuggestion, suggest]);
 
   // --- today / this week ---------------------------------------------------

@@ -22,6 +22,7 @@ import {
   formatLocalWork,
   type LocalWork,
   applyTimerSuggestion,
+  mergeTimerResult,
   emptyTimerReason,
   selectEditableEntries,
   type Drafts,
@@ -40,6 +41,7 @@ const timerInput: TimerPromptInput = {
   nowLocal: "2026-12-14 10:30",
   previousRunLocal: null,
   pastDate: null,
+  waitingLines: [],
 };
 
 function entry(overrides: Partial<TimeEntry> = {}): TimeEntry {
@@ -132,6 +134,17 @@ describe("buildTimerPrompt", () => {
     expect(buildTimerPrompt({ ...timerInput, customerName: null }, "")).toContain(
       'customer "project DHL - PIL"'
     );
+  });
+
+  it("lists suggestions still waiting so Claude updates them instead of repeating them", () => {
+    const p = buildTimerPrompt(
+      { ...timerInput, waitingLines: ["PIL-9 alert thresholds", "PIL-7 import retry merged"] },
+      ""
+    );
+    expect(p).toContain(
+      "Suggested earlier, not applied yet (treat these like lines of the description):\n- PIL-9 alert thresholds\n- PIL-7 import retry merged"
+    );
+    expect(buildTimerPrompt(timerInput, "")).not.toContain("Suggested earlier");
   });
 
   it("describes a stopped entry from today without a timer", () => {
@@ -480,6 +493,64 @@ describe("parseEntriesResult", () => {
     );
     expect(result).toHaveLength(1);
     expect(result[0]?.add).toEqual(["1", "2", "3", "4", "5"]);
+  });
+});
+
+describe("mergeTimerResult", () => {
+  const description = "- Release planning\n- PIL-7 import retry in review";
+  const waiting = {
+    lines: ["PIL-9 alert thresholds"],
+    updates: [{ from: "PIL-7 import retry in review", to: "PIL-7 import retry merged" }],
+    sources: ["PIL-9"],
+  };
+
+  it("adds a new line to the waiting suggestion and keeps what was there", () => {
+    const merged = mergeTimerResult(
+      { add: ["Weekly sync with DHL"], update: [], sources: ["Meeting: DHL weekly sync"] },
+      description,
+      waiting
+    );
+    expect(merged).toEqual({
+      lines: ["PIL-9 alert thresholds", "Weekly sync with DHL"],
+      updates: waiting.updates,
+      sources: ["PIL-9", "Meeting: DHL weekly sync"],
+    });
+  });
+
+  it("brings nothing new when Claude repeats what is already waiting", () => {
+    expect(
+      mergeTimerResult(
+        { add: ["PIL-9 alert thresholds", "PIL-7 import retry merged"], update: [], sources: [] },
+        description,
+        waiting
+      )
+    ).toBeNull();
+  });
+
+  it("rewords a waiting line in place when there is news on its ticket", () => {
+    const merged = mergeTimerResult(
+      { add: ["PIL-9 alert thresholds deployed"], update: [], sources: [] },
+      description,
+      waiting
+    );
+    expect(merged?.lines).toEqual(["PIL-9 alert thresholds deployed"]);
+    expect(merged?.updates).toEqual(waiting.updates);
+  });
+
+  it("replaces a waiting rewording of a description line with the newer one", () => {
+    const merged = mergeTimerResult(
+      {
+        add: [],
+        update: [{ line: "PIL-7 import retry merged", to: "PIL-7 import retry released" }],
+        sources: [],
+      },
+      description,
+      waiting
+    );
+    expect(merged?.updates).toEqual([
+      { from: "PIL-7 import retry in review", to: "PIL-7 import retry released" },
+    ]);
+    expect(merged?.lines).toEqual(waiting.lines);
   });
 });
 

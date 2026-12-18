@@ -215,6 +215,8 @@ export interface TimerPromptInput {
   previousRunLocal: string | null;
   /** The entry's date when it isn't today, e.g. "2026-12-11" */
   pastDate: string | null;
+  /** Lines suggested earlier that are still waiting to be applied */
+  waitingLines: string[];
 }
 
 export function buildTimerPrompt(
@@ -242,7 +244,7 @@ export function buildTimerPrompt(
 
 ${entryLine}
 Current description: ${current}
-
+${input.waitingLines.length > 0 ? `Suggested earlier, not applied yet (treat these like lines of the description):\n${input.waitingLines.map((l) => `- ${l}`).join("\n")}\n` : ""}
 Find what I did for ${customer} ${window} Use these sources if you have them:
 1. Meetings with ${customer} ${day} — meeting notes (e.g. Granola) or calendar (e.g. Google Calendar).
 2. Linear and ClickUp tasks belonging to ${customer} that I worked on, commented on or moved ${day}.
@@ -549,6 +551,43 @@ export function parseTimerResult(
 
   if (lines.length === 0 && updates.length === 0) return null;
   return { lines, updates, sources: cleanSources(r["sources"]) };
+}
+
+/**
+ * A new timer result folded into the suggestion still waiting to be applied.
+ * Null when it brings nothing new.
+ */
+export function mergeTimerResult(
+  structured: unknown,
+  description: string,
+  waiting: TimerSuggestion | null
+): TimerSuggestion | null {
+  if (!waiting) return parseTimerResult(structured, description);
+  const shown = joinDescriptions([
+    ...splitDescriptions(description),
+    ...waiting.lines,
+    ...waiting.updates.map((u) => u.to),
+  ]);
+  const next = parseTimerResult(structured, shown);
+  if (!next) return null;
+  const lines = [...waiting.lines];
+  let updates = waiting.updates;
+  for (const u of next.updates) {
+    const line = lines.findIndex((l) => sameText(l, u.from));
+    const update = updates.find((w) => sameText(w.from, u.from) || sameText(w.to, u.from));
+    if (line >= 0) {
+      lines[line] = u.to;
+    } else if (update) {
+      updates = updates.map((w) => (w === update ? { from: w.from, to: u.to } : w));
+    } else {
+      updates = [...updates, u];
+    }
+  }
+  return {
+    lines: [...lines, ...next.lines],
+    updates,
+    sources: [...new Set([...waiting.sources, ...next.sources])],
+  };
 }
 
 /** The running entry's description with a timer suggestion applied. */
